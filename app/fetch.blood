@@ -1,0 +1,103 @@
+/// Download TinyASR packs and helpers over HTTPS, then gunzip into the models directory.
+namespace mochi
+
+pub struct FetchError { pub message: str }
+
+pub const HF_BASE: str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+pub const PACK_MAX_GZ: u64 = 96000000
+pub const PACK_MAX_RAW: u64 = 134217728
+
+pub fn pack_gz_name(pack: str) -> str { "$pack.tzf.gz" }
+
+pub fn pack_file_name(pack: str) -> str { "$pack.tzf" }
+
+pub fn model_url(file: str) -> str { "$HF_BASE/$file" }
+
+pub fn resolve_pack(arg: str) -> Option<str> {
+    for p in catalog() {
+        if p.id == arg { return .Some(p.id.clone()) }
+    }
+    pack_for(arg)
+}
+
+pub fn models_dir() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let env = std.sys.Env.var("MOCHI_MODELS") ?? ""
+    if env.len() > 0 { return env }
+    if std.sys.Fs.exists("../models")? { return "../models" }
+    "models"
+}
+
+pub fn have_file(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return false }
+    std.sys.Fs.read(path)?.len() > 0
+}
+
+priv fn download_timeout() -> http.ClientTimeout {
+    http.ClientTimeout { connect_ms: 15000, headers_ms: 120000, total_ms: 300000, idle_ms: 60000 }
+}
+
+priv fn fetch_bytes(url: str) -> Vec<u8> needs { http.Client } fails { FetchError } {
+    let resp = http.Client.get(url, http.RequestOptions {
+        timeout: .Some(download_timeout()),
+        max_response_bytes: .Some(PACK_MAX_GZ),
+    }) catch {
+        err => fail FetchError { message: http.ClientError.describe(err) }
+    }
+    if !resp.is_ok() {
+        fail FetchError { message: "HTTP ${resp.status} for $url" }
+    }
+    resp.body
+}
+
+/// Download `file.gz` unless `dest` already exists. Returns uncompressed bytes written, or 0 if skipped.
+pub fn fetch_gz(dir: str, gz_name: str, dest_name: str) -> u64 needs { http.Client, std.sys.Fs } fails { FetchError, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let dest = std.path.join(dir, dest_name)
+    if have_file(dest)? { return 0 }
+    let url = model_url(gz_name)
+    let gz = fetch_bytes(url)?
+    let raw = std.compress.gzip.decompress(gz.view_of(), PACK_MAX_RAW) catch {
+        _ => fail FetchError { message: "gzip failed for $gz_name" }
+    }
+    let n = raw.len()
+    std.sys.Fs.write_atomic(dest, raw.view_of())?
+    n
+}
+
+pub fn fetch_helpers(dir: str) -> u64 needs { http.Client, std.sys.Fs } fails { FetchError, std.sys.IoError } {
+    let n: u64 = 0
+    n += fetch_gz(dir, "silero_vad.onnx.gz", "silero_vad.onnx")?
+    n += fetch_gz(dir, "tinylid.bin.gz", "tinylid.bin")?
+    n += fetch_gz(dir, "tinypar.tpar.gz", "tinypar.tpar")?
+    n
+}
+
+pub fn fetch_pack(dir: str, pack: str) -> u64 needs { http.Client, std.sys.Fs } fails { FetchError, std.sys.IoError } {
+    let n = fetch_helpers(dir)?
+    n += fetch_gz(dir, pack_gz_name(pack), pack_file_name(pack))?
+    n
+}
+
+pub fn pack_ready(dir: str, pack: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    have_file(std.path.join(dir, pack_file_name(pack)))?
+}
+
+pub fn helpers_ready(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    have_file(std.path.join(dir, "silero_vad.onnx"))? && have_file(std.path.join(dir, "tinylid.bin"))? && have_file(std.path.join(dir, "tinypar.tpar"))?
+}
+
+test "pack gzip name" {
+    assert pack_gz_name("en-ru-uk") == "en-ru-uk.tzf.gz"
+    assert pack_file_name("ja") == "ja.tzf"
+}
+
+test "resolve pack from code or id" {
+    assert resolve_pack("en-ru-uk") == .Some("en-ru-uk")
+    assert resolve_pack("hi") == .Some("hi-mr-ur")
+    assert resolve_pack("zh-Hant") == .Some("zh")
+    assert resolve_pack("nope") == .None
+}
+
+test "hugging face model url" {
+    assert model_url("tinypar.tpar.gz") == "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/tinypar.tpar.gz"
+}

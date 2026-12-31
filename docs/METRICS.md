@@ -50,7 +50,7 @@ How to add a row: date, machine, command, metric, value, source. If a number is 
 | L26 | Blood CPU wall, `hi-Deva` 6.984 s audio | 6.837 s total; load 0.561 s; encoder 3.493 s; decoder 2.780 s | same |
 | L27 | Blood CPU wall, `ur` 4.128 s audio | 5.045 s total; load 0.590 s; encoder 2.433 s; decoder 2.019 s | same |
 | L28 | Blood CPU wall, `zh-Hans` 4.368 s audio | 5.814 s total; load 0.763 s; encoder 2.722 s; decoder 2.325 s | same |
-| L29 | `zh.tzf` on disk | local file present | gitignored pack |
+| L29 | `zh.tzf` on disk | 49,852,403 bytes | local file |
 | L30 | Blood CPU beam-4 vs TinyASR oracle, `ja` | match | `transcribe ja.tzf fixtures/ja.wav --lang ja --cpu --beam 4` |
 | L31 | Blood CPU beam-4 vs TinyASR oracle, `ja-Hira` | match | same pack, `--lang ja-Hira` |
 | L32 | Blood CPU beam-4 vs TinyASR oracle, `ja-Kana` | match | same pack, `--lang ja-Kana` |
@@ -71,6 +71,13 @@ How to add a row: date, machine, command, metric, value, source. If a number is 
 | L47 | Blood tinypar format vs TinyASR, `para_long.txt` | match; one paragraph break after the sixth sentence | `para tinypar.tpar fixtures/para_long.txt --lang en` |
 | L48 | Blood tinypar wall, `para_long.txt` | 0.172 s | includes load |
 | L49 | TinyASR tinypar wall, `para_long.txt` | 0.070 s | `tinyasr-smoke para`; includes load |
+| L50 | Setup catalog rows | 38 packs | `app/mochi.exe catalog` |
+| L51 | HTTPS download + gunzip, `vi.tzf` | 41,179,177 bytes in 4.924 s engine / 5.892 s wall | `app/mochi.exe fetch vi`; Hugging Face; header TZF7 `vi` zapformer |
+| L52 | Skip fetch when pack already present, `en-ru-uk` | 30 ms; wrote 0 bytes | `app/mochi.exe fetch en-ru-uk` |
+| L53 | Skip helpers when already present | 5 ms; wrote 0 bytes | `app/mochi.exe helpers` |
+| L54 | `app/` Windows `blood check` + tests | ok; 9 tests passed | `blood check`, `blood test` in `app/` |
+| L55 | `mochi` Windows release build | ok | `blood build --release -o mochi` in `app/` |
+| L56 | Setup window lists installed vs missing packs | 14 installed codes; search `hira` shows `ja-Hira`; Use sets default; Auto toggles | `app/mochi.exe` setup window on this laptop |
 
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency, idle RAM of a Mochi process, WER, Metal decoder on Apple Silicon.
 

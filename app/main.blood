@@ -1,0 +1,108 @@
+namespace mochi
+
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage:\n  mochi                         language setup window\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers                 download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE      download helpers plus that pack")
+    2
+}
+
+priv fn cmd_catalog() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(catalog_text()))?
+    0
+}
+
+priv fn cmd_status() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = models_dir()?
+    let doc = refresh_setup(dir)?
+    let helpers = helpers_ready(dir)?
+    let out = "models: $dir\nhelpers: $helpers\ndefault: ${doc.default_lang}\nauto: ${doc.auto}\npinned: ${doc.pinned}\nresident: ${doc.resident}\nlangs: "
+    for i in 0..doc.langs.len() {
+        if i > 0 { out.push(",") }
+        out.push(doc.langs[i])
+    }
+    out.push("\n")
+    std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    0
+}
+
+priv fn cmd_helpers() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+    let dir = models_dir()?
+    let t0 = std.perf.now_ns()
+    let n = fetch_helpers(dir)?
+    let ms = (std.perf.now_ns() - t0) / 1000000
+    std.sys.Stdio.write_out(std.bytes.of_str("helpers ready in $dir; wrote $n bytes in ${ms} ms\n"))?
+    0
+}
+
+priv fn cmd_fetch(arg: str) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+    let pack = resolve_pack(arg) ?? ""
+    if pack.len() == 0 {
+        std.sys.Stdio.eprintln("unknown pack or language $arg")
+        return 2
+    }
+    let dir = models_dir()?
+    let t0 = std.perf.now_ns()
+    let n = fetch_pack(dir, pack)?
+    let ms = (std.perf.now_ns() - t0) / 1000000
+    let doc = refresh_setup(dir)?
+    note_added(mut doc, if pack_for_code_in(pack, arg) { arg.clone() } else { first_code(pack) })
+    doc.langs = disk_langs(dir)?
+    save_setup(dir, doc)?
+    std.sys.Stdio.write_out(std.bytes.of_str("pack $pack ready in $dir; wrote $n bytes in ${ms} ms\n"))?
+    0
+}
+
+priv fn pack_for_code_in(pack: str, code: str) -> bool {
+    for p in catalog() {
+        if p.id == pack {
+            for c in p.codes { if c == code { return true } }
+        }
+    }
+    false
+}
+
+priv fn first_code(pack: str) -> str {
+    for p in catalog() {
+        if p.id == pack && p.codes.len() > 0 { return p.codes[0].clone() }
+    }
+    ""
+}
+
+priv fn run_ui() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, ui.WindowHost } fails { std.sys.IoError } {
+    let dir = models_dir()?
+    let state = setup_from_disk(dir)?
+    ui.app.run("Mochi setup", 720.0, 640.0, state, setup_draw, setup_on)
+}
+
+priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { FetchError, std.sys.IoError } {
+    if a.len() == 0 { return run_ui()? }
+    match a[0] {
+        "catalog" => cmd_catalog()?
+        "status" => cmd_status()?
+        "helpers" => cmd_helpers()?
+        "fetch" => {
+            if a.len() < 2 { return usage() }
+            cmd_fetch(a[1])?
+        }
+        "setup" => run_ui()?
+        _ => usage()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        provide { http.Client.Host } {
+            provide { http.Client.Redirects(http.RedirectConfig {}) } {
+                provide { ui.WindowHost } {
+                    dispatch(std.os.args()) catch {
+                        FetchError { message: m } => { std.sys.Stdio.eprintln("error: $m"); 1u8 }
+                        std.sys.IoError { path: p, .. } => { std.sys.Stdio.eprintln("error: cannot use $p"); 1u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "greets catalog size" {
+    assert catalog().len() == 38
+}

@@ -19,6 +19,14 @@ Download helper:
 python .agents/skills/tinyasr/scripts/fetch_models.py --pack <pack> --out models
 ```
 
+Blood setup (from `app/` after `blood build --release -o mochi`):
+
+```
+.\mochi.exe fetch <pack-or-code>
+.\mochi.exe helpers
+.\mochi.exe
+```
+
 Hugging Face: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/<file>`
 
 ## Packs and codes
@@ -26,7 +34,7 @@ Hugging Face: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/mod
 | Pack | Codes | Languages |
 | --- | --- | --- |
 | `en-ru-uk` | `en`, `ru`, `uk` | English, Russian, Ukrainian |
-| `en-es-it-pt` | `es`, `it`, `pt` | Spanish, Italian, Portuguese |
+| `en-es-it-pt` | `en`, `es`, `it`, `pt` | English, Spanish, Italian, Portuguese |
 | `en-fa` | `en`, `fa` | English, Persian (alternate pack) |
 | `en-km` | `en`, `km` | English, Khmer |
 | `hi-mr-ur` | `hi`, `hi-Deva`, `mr`, `mr-Deva`, `ur` | Hindi, Marathi, Urdu |
@@ -45,7 +53,7 @@ Hugging Face: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/mod
 | `yue` | `yue` | Cantonese |
 | `bn` | `bn` | Bengali |
 | `gu-bn-pa-si-or-as` | `gu`, `bn`, `pa`, `si`, `or`, `as` | Gujarati, Bengali, Punjabi, Sinhala, Odia, Assamese |
-| `nl-sv-no-da-is-af` | `nl`, `sv`, `no-Bokmal`, `no-Nynorsk`, `da`, `is`, `af` | Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans |
+| `nl-sv-no-da-is-af` | `nl`, `sv`, `no-Bokmål`, `no-Nynorsk`, `da`, `is`, `af` | Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans |
 | `bg-sr-hr-bs-sl-mk` | `bg`, `sr`, `sr_latn`, `hr`, `bs`, `sl`, `mk` | Bulgarian, Serbian, Croatian, Bosnian, Slovenian, Macedonian |
 | `ro-sq` | `ro`, `sq` | Romanian, Albanian |
 | `hu-fi-et` | `hu`, `fi`, `et` | Hungarian, Finnish, Estonian |
@@ -54,7 +62,7 @@ Hugging Face: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/mod
 | `ku` | `ku-Kurmanji`, `ku-Sorani` | Kurdish |
 | `lt-lv` | `lt`, `lv` | Lithuanian, Latvian |
 | `tt-ba` | `tt`, `ba` | Tatar, Bashkir |
-| `uz` | `uz-Latn`, `uz-Cyrl`, `uz-Latin-Russian` | Uzbek |
+| `uz` | `en`, `uz-Latn`, `uz-Latin-Russian`, `uz-Cyrl` | English, Uzbek |
 | `mn` | `mn` | Mongolian |
 | `tg` | `tg` | Tajik |
 | `tk` | `tk` | Turkmen |
@@ -72,6 +80,9 @@ Hugging Face: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/mod
 | --- | --- | --- |
 | `models/en-ru-uk.tzf` | 38,257,705 | `en`, `ru`, `uk` |
 | `models/hi-mr-ur.tzf` | 42,916,681 | `hi`, `hi-Deva`, `mr`, `mr-Deva`, `ur` |
+| `models/zh.tzf` | 49,852,403 | `zh-Hans`, `zh-Hant` |
+| `models/ja.tzf` | 43,302,166 | `ja`, `ja-Hira`, `ja-Kana` |
+| `models/vi.tzf` | 41,179,177 | `vi` |
 | `models/silero_vad.onnx` | 2,204,103 | shared |
 | `models/tinylid.bin` | 4,443,098 | shared |
 | `models/tinypar.tpar` | 809,036 | shared |

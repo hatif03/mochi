@@ -1,0 +1,98 @@
+/// TinyASR pack catalog for Mochi setup. Codes come from docs/PACK_CENSUS.json.
+namespace mochi
+
+pub struct Pack {
+    pub id: str
+    pub codes: Vec<str>
+    pub names: Vec<str>
+}
+
+pub fn catalog() -> Vec<Pack> {
+    let out: Vec<Pack> = []
+    out.push(Pack { id: "en-ru-uk", codes: ["en", "ru", "uk"], names: ["English", "Russian", "Ukrainian"] })
+    out.push(Pack { id: "en-es-it-pt", codes: ["en", "es", "it", "pt"], names: ["English", "Spanish", "Italian", "Portuguese"] })
+    out.push(Pack { id: "en-fa", codes: ["en", "fa"], names: ["English", "Persian"] })
+    out.push(Pack { id: "en-km", codes: ["en", "km"], names: ["English", "Khmer"] })
+    out.push(Pack { id: "hi-mr-ur", codes: ["hi", "hi-Deva", "mr", "mr-Deva", "ur"], names: ["Hindi", "Hindi (Devanagari)", "Marathi", "Marathi (Devanagari)", "Urdu"] })
+    out.push(Pack { id: "fr-de", codes: ["fr", "de"], names: ["French", "German"] })
+    out.push(Pack { id: "ar", codes: ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"], names: ["Arabic", "Arabic (EG)", "Arabic (Levantine)", "Arabic (Gulf)", "Arabic (IQ)", "Arabic (MA)", "Arabic (DZ)", "Arabic (TN)", "Arabic (LY)", "Arabic (SD)", "Arabic (YE)", "Arabic (MR)"] })
+    out.push(Pack { id: "zh", codes: ["zh-Hans", "zh-Hant"], names: ["Chinese (Simplified)", "Chinese (Traditional)"] })
+    out.push(Pack { id: "ja", codes: ["ja", "ja-Hira", "ja-Kana"], names: ["Japanese", "Japanese (Hiragana)", "Japanese (Katakana)"] })
+    out.push(Pack { id: "ta-te-kn-ml", codes: ["ta", "te", "kn", "ml"], names: ["Tamil", "Telugu", "Kannada", "Malayalam"] })
+    out.push(Pack { id: "tr-az", codes: ["tr", "az"], names: ["Turkish", "Azerbaijani"] })
+    out.push(Pack { id: "id-ms", codes: ["id", "ms"], names: ["Indonesian", "Malay"] })
+    out.push(Pack { id: "pl-cs-sk", codes: ["pl", "cs", "sk"], names: ["Polish", "Czech", "Slovak"] })
+    out.push(Pack { id: "th-lo", codes: ["th", "lo"], names: ["Thai", "Lao"] })
+    out.push(Pack { id: "vi", codes: ["vi"], names: ["Vietnamese"] })
+    out.push(Pack { id: "ko", codes: ["ko"], names: ["Korean"] })
+    out.push(Pack { id: "fa", codes: ["fa"], names: ["Persian"] })
+    out.push(Pack { id: "yue", codes: ["yue"], names: ["Cantonese"] })
+    out.push(Pack { id: "bn", codes: ["bn"], names: ["Bengali"] })
+    out.push(Pack { id: "gu-bn-pa-si-or-as", codes: ["gu", "bn", "pa", "si", "or", "as"], names: ["Gujarati", "Bengali", "Punjabi", "Sinhala", "Odia", "Assamese"] })
+    out.push(Pack { id: "nl-sv-no-da-is-af", codes: ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"], names: ["Dutch", "Swedish", "Norwegian Bokmål", "Norwegian Nynorsk", "Danish", "Icelandic", "Afrikaans"] })
+    out.push(Pack { id: "bg-sr-hr-bs-sl-mk", codes: ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"], names: ["Bulgarian", "Serbian", "Serbian (Latin)", "Croatian", "Bosnian", "Slovenian", "Macedonian"] })
+    out.push(Pack { id: "ro-sq", codes: ["ro", "sq"], names: ["Romanian", "Albanian"] })
+    out.push(Pack { id: "hu-fi-et", codes: ["hu", "fi", "et"], names: ["Hungarian", "Finnish", "Estonian"] })
+    out.push(Pack { id: "kk-ky", codes: ["kk", "ky"], names: ["Kazakh", "Kyrgyz"] })
+    out.push(Pack { id: "ka-hy", codes: ["ka", "hy"], names: ["Georgian", "Armenian"] })
+    out.push(Pack { id: "ku", codes: ["ku-Kurmanji", "ku-Sorani"], names: ["Kurdish (Kurmanji)", "Kurdish (Sorani)"] })
+    out.push(Pack { id: "lt-lv", codes: ["lt", "lv"], names: ["Lithuanian", "Latvian"] })
+    out.push(Pack { id: "tt-ba", codes: ["tt", "ba"], names: ["Tatar", "Bashkir"] })
+    out.push(Pack { id: "uz", codes: ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"], names: ["English", "Uzbek (Latin)", "Uzbek (Latin, Russian)", "Uzbek (Cyrillic)"] })
+    out.push(Pack { id: "mn", codes: ["mn"], names: ["Mongolian"] })
+    out.push(Pack { id: "tg", codes: ["tg"], names: ["Tajik"] })
+    out.push(Pack { id: "tk", codes: ["tk"], names: ["Turkmen"] })
+    out.push(Pack { id: "be", codes: ["be"], names: ["Belarusian"] })
+    out.push(Pack { id: "el", codes: ["el"], names: ["Greek"] })
+    out.push(Pack { id: "my", codes: ["my"], names: ["Burmese"] })
+    out.push(Pack { id: "am", codes: ["am"], names: ["Amharic"] })
+    out.push(Pack { id: "he", codes: ["he"], names: ["Hebrew"] })
+    out
+}
+
+pub fn pack_for(code: str) -> Option<str> {
+    for p in catalog() {
+        for c in p.codes { if c == code { return .Some(p.id.clone()) } }
+    }
+    .None
+}
+
+pub fn catalog_text() -> str {
+    let s = ""
+    for p in catalog() {
+        s.push(p.id)
+        s.push(": ")
+        let first = true
+        for i in 0u64..p.codes.len() {
+            if !first { s.push(", ") }
+            first = false
+            s.push(p.names[i])
+            s.push(" (")
+            s.push(p.codes[i])
+            s.push(")")
+        }
+        s.push("\n")
+    }
+    s
+}
+
+test "census pack count" {
+    assert catalog().len() == 38
+}
+
+test "english lives in en-ru-uk first" {
+    assert pack_for("en") == .Some("en-ru-uk")
+}
+
+test "script variants stay distinct" {
+    assert pack_for("zh-Hans") == .Some("zh")
+    assert pack_for("zh-Hant") == .Some("zh")
+    assert pack_for("hi-Deva") == .Some("hi-mr-ur")
+}
+
+test "catalog lists census bokmal and uzbek" {
+    let t = catalog_text()
+    assert t.contains("no-Bokmål")
+    assert t.contains("uz-Cyrl")
+    assert t.contains("ja-Hira")
+}

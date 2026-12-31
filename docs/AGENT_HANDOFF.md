@@ -22,6 +22,7 @@ Build Mochi: a local-first, open-source Wispr Flow alternative. The shipping app
 - Product docs in `docs/`
 - Avatar: `assets/avatar/mochi.json`
 - License: Apache-2.0 (`LICENSE`, `NOTICE`)
+- Setup app: `app/` (`mochi catalog`, `mochi fetch`, `mochi helpers`, setup window)
 
 Starting Blood port referenced from [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood) by Mahimai Raja. See `NOTICE`.
 
@@ -58,6 +59,14 @@ blood build --release -o mochi-engine
 .\mochi-engine.exe transcribe ..\models\en-ru-uk.tzf ..\fixtures\en.wav --lang en --cpu --time
 .\mochi-engine.exe lid ..\models\tinylid.bin ..\fixtures\en.wav --vad ..\models\silero_vad.onnx
 .\mochi-engine.exe para ..\models\tinypar.tpar ..\fixtures\para_long.txt --lang en
+cd ..\app
+blood check
+blood build --release -o mochi
+.\mochi.exe catalog
+.\mochi.exe status
+.\mochi.exe fetch vi
+.\mochi.exe
+cd ..
 cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- models
 cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- lid fixtures/en.wav models
 cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- para fixtures/para_long.txt en models
@@ -84,7 +93,9 @@ Blood tinylid (`engine/lid.blood`) matches TinyASR top-1 on `en`, `hi`, `ja`, `r
 
 Blood tinypar (`engine/para.blood`) matches TinyASR break probabilities and the `para_long.txt` format (METRICS L46–L47). Paragraph breaks start at 300 characters.
 
-Still open: language setup/download, dictation shell, rewrite. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
+Language setup lives in `app/`. The catalog lists all 38 census packs. `mochi fetch` downloads `.tzf.gz` plus helpers over HTTPS (`http` + `tls.awslc`), gunzips with `std.compress.gzip`, and writes `models/`. The setup window searches by name or code, adds a missing pack, and stores default language, Auto, pin, and the resident pack in `models/mochi-setup.json`. First HTTPS pack download on this laptop: `vi.tzf` 41,179,177 bytes in 4.924 s (METRICS L51).
+
+Still open: dictation shell, rewrite. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
 
 ## Do not claim yet
 

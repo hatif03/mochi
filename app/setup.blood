@@ -1,0 +1,182 @@
+/// First-launch language setup: search TinyASR codes, download packs, pick a default.
+namespace mochi
+
+pub enum SetupMsg {
+    Query { q: str }
+    Add { code: str }
+    Helpers
+    SetDefault { code: str }
+    ToggleAuto
+    TogglePin
+}
+
+pub struct SetupState {
+    pub query: str = ""
+    pub status: str = "Add a language to download its pack."
+    pub langs: Vec<str> = []
+    pub default_lang: str = "en"
+    pub auto: bool = false
+    pub pinned: bool = false
+    pub resident: str = ""
+    pub models: str = "models"
+    pub avatar: str = "Mochi"
+    pub packs: Vec<str> = []
+}
+
+pub fn avatar_path() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("../assets/avatar/mochi.json")? { return "../assets/avatar/mochi.json" }
+    "assets/avatar/mochi.json"
+}
+
+pub fn load_avatar_name() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = avatar_path()?
+    if !std.sys.Fs.exists(path)? { return "Mochi" }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return "Mochi"
+        std.Malformed { .. } => return "Mochi"
+    }
+    if text.contains("\"id\":\"mochi\"") || text.contains("\"id\": \"mochi\"") { "Mochi" } else { "Mochi" }
+}
+
+pub fn setup_from_disk(dir: str) -> SetupState needs { std.sys.Fs } fails { std.sys.IoError } {
+    let doc = refresh_setup(dir)?
+    SetupState {
+        status: if doc.langs.len() == 0 { "Add a language to download its pack." } else { "Installed ${doc.langs.len()} codes. Resident pack: ${doc.resident}." },
+        langs: doc.langs,
+        default_lang: doc.default_lang,
+        auto: doc.auto,
+        pinned: doc.pinned,
+        resident: doc.resident,
+        models: dir.clone(),
+        avatar: load_avatar_name()?,
+        packs: disk_packs(dir)?,
+    }
+}
+
+priv fn row_match(query: str, name: str, code: str) -> bool {
+    if query.len() == 0 { return true }
+    let q = std.text.lower(query)
+    std.text.lower(name).contains(q) || std.text.lower(code).contains(q)
+}
+
+priv fn persist(s: SetupState) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    save_setup(s.models, SetupDoc {
+        langs: s.langs.clone(),
+        default_lang: s.default_lang.clone(),
+        auto: s.auto,
+        pinned: s.pinned,
+        resident: s.resident.clone(),
+    })?
+}
+
+pub fn setup_draw(s: SetupState, mut v: ui.View<SetupMsg>) {
+    v.col("root", ui.Box.col(10.0).with_pad_all(16.0).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
+        v.text("title", "${s.avatar} setup", ui.StyleId.none())
+        v.text("hint", "Search by name or code. Script variants stay separate.", ui.StyleId.none())
+        v.field("query", "Search", s.query, ui.FieldSpec {}, |move q| -> SetupMsg { SetupMsg.Query { q } })
+        v.row("helpers", ui.Box.row(8.0)) { mut v =>
+            v.button("helpers", "Download helpers", SetupMsg.Helpers)
+            v.button("auto", if s.auto { "Auto: on" } else { "Auto: off" }, SetupMsg.ToggleAuto)
+            v.button("pin", if s.pinned { "Pinned packs: on" } else { "Pinned packs: off" }, SetupMsg.TogglePin)
+        }
+        v.text("status", s.status, ui.StyleId.none())
+        v.text("default", "Default: ${s.default_lang}", ui.StyleId.none())
+        v.scroll("list", ui.Box.fill()) { mut v =>
+            v.col("rows", ui.Box.col(6.0)) { mut v =>
+                let ix: u64 = 0
+                for p in catalog() {
+                    for i in 0..p.codes.len() {
+                        let code = p.codes[i].clone()
+                        let name = p.names[i].clone()
+                        if row_match(s.query, name, code) {
+                            v.col_at("lang", ix, ui.Box.col(4.0)) { mut v =>
+                                let ready = s.packs.contains(p.id)
+                                v.text("label-$ix", "$name ($code) · ${p.id}", ui.StyleId.none())
+                                v.row("acts-$ix", ui.Box.row(8.0)) { mut v =>
+                                    if ready {
+                                        v.button("use-$ix", "Use $code", SetupMsg.SetDefault { code: code.clone() })
+                                    } else {
+                                        v.button("add-$ix", "Add $code", SetupMsg.Add { code: code.clone() })
+                                    }
+                                }
+                            }
+                            ix += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn setup_on(mut s: SetupState, move msg: SetupMsg, mut cmds: ui.Cmds<SetupMsg>) needs { http.Client, std.sys.Fs } {
+    match move msg {
+        SetupMsg.Query { q } => { s.query = q }
+        SetupMsg.Helpers => {
+            s.status = "Downloading helpers…"
+            fetch_helpers(s.models) catch {
+                FetchError { message: m } => { s.status = m; 0u64 }
+                std.sys.IoError { path: p, .. } => { s.status = "cannot write $p"; 0u64 }
+            }
+            if helpers_ready(s.models) catch { std.sys.IoError { .. } => false } {
+                s.status = "Helpers ready in ${s.models}."
+            }
+        }
+        SetupMsg.Add { code } => {
+            if resolve_pack(code) is .Some(pack) {
+                s.status = "Downloading $pack for $code…"
+                let failed = false
+                fetch_pack(s.models, pack) catch {
+                    FetchError { message: m } => { s.status = m; failed = true; 0u64 }
+                    std.sys.IoError { path: p, .. } => { s.status = "cannot write $p"; failed = true; 0u64 }
+                }
+                if !failed {
+                    s.langs = disk_langs(s.models) catch { std.sys.IoError { .. } => s.langs.clone() }
+                    s.packs = disk_packs(s.models) catch { std.sys.IoError { .. } => s.packs.clone() }
+                    let doc = s.as_doc()
+                    note_added(mut doc, code)
+                    s.langs = doc.langs.clone()
+                    s.default_lang = code.clone()
+                    s.resident = doc.resident.clone()
+                    persist(s) catch { std.sys.IoError { path: p, .. } => { s.status = "cannot write $p" } }
+                    if s.status.starts_with("cannot write") { } else { s.status = "Ready: $code from $pack." }
+                }
+            } else {
+                s.status = "Unknown language $code."
+            }
+        }
+        SetupMsg.SetDefault { code } => {
+            s.default_lang = code.clone()
+            if resolve_pack(code) is .Some(pack) {
+                if !s.pinned { s.resident = pack }
+            }
+            persist(s) catch { std.sys.IoError { path: p, .. } => { s.status = "cannot write $p" } }
+            if !s.status.starts_with("cannot write") { s.status = "Default language is $code." }
+        }
+        SetupMsg.ToggleAuto => {
+            s.auto = !s.auto
+            persist(s) catch { std.sys.IoError { path: p, .. } => { s.status = "cannot write $p" } }
+            if !s.status.starts_with("cannot write") {
+                s.status = if s.auto { "Auto language uses tinylid over installed codes." } else { "Auto language is off." }
+            }
+        }
+        SetupMsg.TogglePin => {
+            s.pinned = !s.pinned
+            persist(s) catch { std.sys.IoError { path: p, .. } => { s.status = "cannot write $p" } }
+            if !s.status.starts_with("cannot write") {
+                s.status = if s.pinned { "Pinned packs stay on disk; resident pack can stay loaded." } else { "One pack stays resident unless you pin." }
+            }
+        }
+    }
+    let _ = cmds
+}
+
+priv fn SetupState.as_doc(s: SetupState) -> SetupDoc {
+    SetupDoc {
+        langs: s.langs.clone(),
+        default_lang: s.default_lang.clone(),
+        auto: s.auto,
+        pinned: s.pinned,
+        resident: s.resident.clone(),
+    }
+}

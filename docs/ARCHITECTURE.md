@@ -1,6 +1,6 @@
 # Mochi architecture
 
-Date: 2027-01-01. Status: engine CPU path runs on Windows; app shell not built yet.
+Date: 2027-01-01. Status: engine CPU path and language setup run on Windows; dictation shell not built yet.
 
 ## Thesis
 
