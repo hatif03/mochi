@@ -86,6 +86,40 @@ pub fn version() -> u32 {
     10
 }
 
+/// Oracle helper: tinypar break probabilities for already-split sentences.
+pub fn para_probs(para: &[u8], lang: &str, sents: &[&str]) -> Result<Vec<[f32; 3]>, &'static str> {
+    let m = tinypar::TinyPar::from_bytes(para)?;
+    let pauses = vec![None; sents.len()];
+    Ok(m.predict_probs(sents, &pauses, lang))
+}
+
+/// Oracle helper: format a whitespace-split transcript with tinypar.
+pub fn para_format_text(para: &[u8], lang: &str, text: &str) -> Result<String, &'static str> {
+    let m = tinypar::TinyPar::from_bytes(para)?;
+    let words: Vec<Word> = text
+        .split_whitespace()
+        .map(|w| Word {
+            text: String::from(w),
+            start: 0.0,
+            end: 0.0,
+            join: false,
+        })
+        .collect();
+    let out = m.format_all(vec![words], lang);
+    let mut s = String::new();
+    for (i, w) in out.iter().enumerate() {
+        if w.text == "\n" || w.text == "\n\n" {
+            s.push_str(&w.text);
+            continue;
+        }
+        if i > 0 && !w.join && !s.is_empty() && !s.ends_with('\n') {
+            s.push(' ');
+        }
+        s.push_str(&w.text);
+    }
+    Ok(s)
+}
+
 /// The place of the one language to recognize in among a model's `codes`. `lang` is one of the codes (any case, `_` or
 /// `-`), or a plain language whose variants the model has ("uz": the first of "uz-Latn", "uz-Cyrl"; what tinylid says
 /// for them). Anything else is an error that says what to do: no language (even if the model has a single one), or a

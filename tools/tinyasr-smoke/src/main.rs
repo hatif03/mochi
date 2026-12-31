@@ -113,6 +113,23 @@ fn main() {
         lid_wav(&dir, &wav, &allow);
         return;
     }
+    if args.get(1).map(String::as_str) == Some("para") {
+        let path = PathBuf::from(args.get(2).expect("text"));
+        let lang = args.get(3).map(String::as_str).unwrap_or("en");
+        let dir = args.get(4).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("models"));
+        let para = std::fs::read(dir.join("tinypar.tpar")).expect("tinypar");
+        let text = std::fs::read_to_string(&path).expect("text");
+        if args.get(5).map(String::as_str) == Some("--probs") {
+            let sents: Vec<&str> = text.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+            let probs = tinyasr::para_probs(&para, lang, &sents).expect("para");
+            for p in probs {
+                println!("{} {} {}", p[0], p[1], p[2]);
+            }
+            return;
+        }
+        println!("{}", tinyasr::para_format_text(&para, lang, &text).expect("para"));
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("transcribe") {
         let pack = args.get(2).expect("pack");
         let wav = PathBuf::from(args.get(3).expect("wav"));

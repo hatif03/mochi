@@ -1,0 +1,719 @@
+/// tinypar TPAR4: paragraph and line breaks (0 = space, 1 = newline, 2 = blank line).
+/// Port of TinyASR tinypar.rs. Linear weights dequantized to f32; embeddings stay INT4.
+namespace ta
+
+pub struct ParaError { pub message: str }
+
+priv const PARA_BUCKETS: u64 = 8192
+priv const PARA_EMB: u64 = 64
+priv const PARA_LANG: u64 = 16
+priv const PARA_SCALARS: u64 = 15
+priv const PARA_IN: u64 = 223
+priv const PARA_D: u64 = 160
+priv const PARA_HEADS: u64 = 4
+priv const PARA_HD: u64 = 40
+priv const PARA_FFN: u64 = 320
+priv const PARA_LAYERS: u64 = 4
+priv const PARA_POS: u64 = 64
+pub const MIN_PARA_CHARS: u64 = 300
+priv const MIN_BLOCK_SENTS: u64 = 2
+priv const MIN_BLOCK_CHARS: u64 = 180
+priv const BALANCED_TAU_PP: f32 = 0.50
+
+pub struct ParaLayer {
+    pub qkv: Linear
+    pub out: Linear
+    pub ff1: Linear
+    pub ff2: Linear
+    pub n1w: Vec<f32>
+    pub n1b: Vec<f32>
+    pub n2w: Vec<f32>
+    pub n2b: Vec<f32>
+}
+
+pub struct Para {
+    pub langs: Vec<str>
+    pub tau_pp: f32
+    pub tau_nl: f32
+    pub emb_q4: Vec<u8>
+    pub emb_sc: Vec<f32>
+    pub lang_emb: Vec<f32>
+    pub inn: Linear
+    pub in_nw: Vec<f32>
+    pub in_nb: Vec<f32>
+    pub pos: Vec<f32>
+    pub layers: Vec<ParaLayer>
+    pub h_nw: Vec<f32>
+    pub h_nb: Vec<f32>
+    pub h1: Linear
+    pub h3: Linear
+}
+
+pub struct ParaWord {
+    pub text: str
+    pub start: f32
+    pub end: f32
+    pub join: bool
+}
+
+priv struct ParaSpec {
+    pub name: str
+    pub q4: bool
+    pub numel: u64
+    pub n_packed: u64
+    pub n_scales: u64
+    pub n_bytes: u64
+}
+
+priv struct ParaTen { pub name: str, pub v: Vec<f32> }
+
+priv fn para_f16(h: u16) -> f32 { std.f16.to_f32(std.f16.from_bits(h)) }
+
+priv fn para_gelu(x: f32) -> f32 {
+    0.5 * x * (1.0 + std.f32.tanh(0.7978845608 * (x + 0.044715 * x * x * x)))
+}
+
+priv fn para_ln(x: [f32], w: [f32], b: [f32]) -> Vec<f32> {
+    let d = x.len()
+    let mean: f32 = 0.0
+    for v in x { mean += v }
+    mean = mean / d.to_f32()
+    let var: f32 = 0.0
+    for v in x {
+        let t = v - mean
+        var += t * t
+    }
+    var = var / d.to_f32()
+    let inv = 1.0 / std.f32.sqrt(var + 0.00001)
+    let out: Vec<f32> = Vec.with_capacity(d)
+    for i in 0u64..d { out.push((x[i] - mean) * inv * w[i] + b[i]) }
+    out
+}
+
+priv fn para_find(s: str, needle: str) -> Option<u64> {
+    let at = std.text.find(s, needle) catch { NotFound {} => return .None }
+    .Some(at)
+}
+
+priv fn para_skip_ws(s: str, i: u64) -> u64 {
+    let p = i
+    while p < s.len() {
+        let c = std.text.byte(s, p)
+        if c != 32 && c != 9 && c != 10 && c != 13 { break }
+        p += 1
+    }
+    p
+}
+
+priv fn para_json_array(s: str, key: str) -> Option<Vec<str>> {
+    let needle = "\"$key\":"
+    let .Some(p0) = para_find(s, needle) else { return .None }
+    let rest = s[p0 + needle.len()..s.len()]
+    let .Some(b) = para_find(rest, "[") else { return .None }
+    let after = rest[b + 1..rest.len()]
+    let .Some(e) = para_find(after, "]") else { return .None }
+    let out: Vec<str> = []
+    let cur = after[0..e].clone()
+    while true {
+        let .Some(q1) = para_find(cur, "\"") else { break }
+        let aft = cur[q1 + 1..cur.len()].clone()
+        let .Some(q2) = para_find(aft, "\"") else { return .None }
+        out.push(aft[0..q2].clone())
+        cur = aft[q2 + 1..aft.len()].clone()
+    }
+    .Some(out)
+}
+
+priv fn para_json_f32(s: str, key: str) -> Option<f32> {
+    let needle = "\"$key\":"
+    let .Some(p0) = para_find(s, needle) else { return .None }
+    let i = para_skip_ws(s, p0 + needle.len())
+    let j = i
+    while j < s.len() {
+        let c = std.text.byte(s, j)
+        let ok = (c >= 48 && c <= 57) || c == 46 || c == 45 || c == 43 || c == 101 || c == 69
+        if !ok { break }
+        j += 1
+    }
+    if j == i { return .None }
+    let v = std.num.parse_f64(s[i..j]) catch { std.Malformed { .. } => return .None }
+    .Some(v.to_f32())
+}
+
+priv fn para_parse_u64(s: str) -> Option<u64> {
+    let v = std.num.parse_u64(s) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(v)
+}
+
+priv fn para_json_u64(s: str, key: str) -> Option<u64> {
+    let needle = "\"$key\":"
+    let .Some(p0) = para_find(s, needle) else { return .None }
+    let i = para_skip_ws(s, p0 + needle.len())
+    let j = i
+    while j < s.len() {
+        let c = std.text.byte(s, j)
+        if c < 48 || c > 57 { break }
+        j += 1
+    }
+    if j == i { return .None }
+    para_parse_u64(s[i..j])
+}
+
+priv fn para_json_str(s: str, key: str) -> Option<str> {
+    let needle = "\"$key\":"
+    let .Some(p0) = para_find(s, needle) else { return .None }
+    let i = para_skip_ws(s, p0 + needle.len())
+    if i >= s.len() || std.text.byte(s, i) != 34 { return .None }
+    let aft = s[i + 1..s.len()]
+    let .Some(q) = para_find(aft, "\"") else { return .None }
+    .Some(aft[0..q].clone())
+}
+
+priv fn para_specs(hdr: str) -> Option<Vec<ParaSpec>> {
+    let .Some(p) = para_find(hdr, "\"tensors\":") else { return .None }
+    let cur = hdr[p + 10..hdr.len()].clone()
+    let out: Vec<ParaSpec> = []
+    while true {
+        let .Some(b1) = para_find(cur, "{") else { break }
+        let after = cur[b1 + 1..cur.len()].clone()
+        let .Some(b2) = para_find(after, "}") else { return .None }
+        let obj = after[0..b2].clone()
+        let .Some(name) = para_json_str(obj, "name") else { return .None }
+        let .Some(dtype) = para_json_str(obj, "dtype") else { return .None }
+        let .Some(sp) = para_find(obj, "\"shape\":") else { return .None }
+        let rest = obj[sp + 8..obj.len()].clone()
+        let .Some(s1) = para_find(rest, "[") else { return .None }
+        let inner = rest[s1 + 1..rest.len()].clone()
+        let .Some(s2) = para_find(inner, "]") else { return .None }
+        let numel: u64 = 1
+        for part in std.text.split(inner[0..s2].clone(), ",") {
+            let t = part.trim()
+            if t.len() == 0 { return .None }
+            let .Some(d) = para_parse_u64(t) else { return .None }
+            numel = numel * d
+        }
+        let q4 = dtype == "q4g64"
+        let n_packed = if q4 { para_json_u64(obj, "n_packed") ?? return .None } else { 0 }
+        let n_scales = if q4 { para_json_u64(obj, "n_scales") ?? return .None } else { 0 }
+        let n_bytes = if q4 { 0 } else { para_json_u64(obj, "n_bytes") ?? return .None }
+        out.push(ParaSpec { name: name, q4: q4, numel: numel, n_packed: n_packed, n_scales: n_scales, n_bytes: n_bytes })
+        cur = after[b2 + 1..after.len()].clone()
+    }
+    .Some(out)
+}
+
+priv fn para_take(mut tens: Vec<ParaTen>, name: str, expect: u64) -> Vec<f32> fails { ParaError } {
+    let hit: Option<u64> = .None
+    for i in 0u64..tens.len() { if tens[i].name == name { hit = .Some(i); break } }
+    let .Some(i) = hit else { fail ParaError { message: "missing TPAR4 tensor" } }
+    let v = tens[i].v.view_of().to_vec()
+    if v.len() != expect { fail ParaError { message: "unexpected TPAR4 tensor size" } }
+    let kept: Vec<ParaTen> = []
+    for k in 0u64..tens.len() { if k != i { kept.push(ParaTen { name: tens[k].name.clone(), v: tens[k].v.view_of().to_vec() }) } }
+    tens = kept
+    v
+}
+
+pub fn Para.load(data: [u8]) -> Para fails { ParaError } {
+    if data.len() < 12 || data[0] != 84 || data[1] != 80 || data[2] != 65 || data[3] != 82 || data[4] != 52 {
+        fail ParaError { message: "not a TPAR4 paragraph model" }
+    }
+    let hlen = std.bytes.load_u32_le(data, 8).to_u64()
+    if hlen > data.len() - 12 || hlen > 1048576 { fail ParaError { message: "truncated or oversized TPAR4 header" } }
+    let hdr = std.text.from_utf8_slice(data[12..12 + hlen]) catch { std.Malformed { .. } => fail ParaError { message: "invalid TPAR4 header utf8" } }
+    let langs = para_json_array(hdr, "lang_list") ?? fail ParaError { message: "missing lang_list" }
+    if langs.len() == 0 || langs.len() > 512 { fail ParaError { message: "invalid TPAR4 lang_list" } }
+    let tau_pp = para_json_f32(hdr, "tau_pp") ?? 0.34
+    let tau_nl = para_json_f32(hdr, "tau_nl") ?? 0.45
+    if !std.f32.is_finite(tau_pp) || !std.f32.is_finite(tau_nl) { fail ParaError { message: "non-finite TPAR4 thresholds" } }
+    let tau_pp = std.f32.clamp(tau_pp, 0.05, 0.95)
+    let tau_nl = std.f32.clamp(tau_nl, 0.05, 0.95)
+    let specs = para_specs(hdr) ?? fail ParaError { message: "invalid TPAR4 tensors header" }
+    if specs.len() == 0 || specs.len() > 256 { fail ParaError { message: "invalid TPAR4 tensor count" } }
+    let off = 12 + hlen
+    let emb_q4: Vec<u8> = []
+    let emb_sc: Vec<f32> = []
+    let tens: Vec<ParaTen> = []
+    for sp in specs {
+        if sp.numel == 0 || sp.numel > 2000000 { fail ParaError { message: "invalid TPAR4 tensor numel" } }
+        if sp.name == "emb.weight" && sp.q4 && sp.numel == PARA_BUCKETS * PARA_EMB {
+            let end = off + sp.n_packed + sp.n_scales
+            if end > data.len() || sp.n_packed != PARA_BUCKETS * 32 || sp.n_scales != PARA_BUCKETS * 2 {
+                fail ParaError { message: "truncated TPAR4 emb tensor" }
+            }
+            for i in 0u64..sp.n_packed { emb_q4.push(data[off + i]) }
+            for g in 0u64..PARA_BUCKETS {
+                let v = para_f16(std.bytes.load_u16_le(data, off + sp.n_packed + 2 * g))
+                if !std.f32.is_finite(v) { fail ParaError { message: "non-finite TPAR4 emb scale" } }
+                emb_sc.push(v)
+            }
+            off = end
+            continue
+        }
+        let vals: Vec<f32> = []
+        if sp.q4 {
+            let end = off + sp.n_packed + sp.n_scales
+            let need_groups = (sp.numel + 63) / 64
+            let need_packed = (sp.numel + 1) / 2
+            if end > data.len() || sp.n_packed < need_packed || sp.n_scales % 2 != 0 || sp.n_scales / 2 < need_groups {
+                fail ParaError { message: "truncated TPAR4 q4 tensor" }
+            }
+            let scales: Vec<f32> = []
+            let n_groups = sp.n_scales / 2
+            for g in 0u64..n_groups {
+                let v = para_f16(std.bytes.load_u16_le(data, off + sp.n_packed + 2 * g))
+                if !std.f32.is_finite(v) { fail ParaError { message: "non-finite TPAR4 scale" } }
+                scales.push(v)
+            }
+            let idx: u64 = 0
+            for p in 0u64..sp.n_packed {
+                if idx >= sp.numel { break }
+                let byte = data[off + p]
+                vals.push(((byte % 16).to_f32() - 8.0) * scales[idx / 64])
+                idx += 1
+                if idx >= sp.numel { break }
+                vals.push(((byte / 16).to_f32() - 8.0) * scales[idx / 64])
+                idx += 1
+            }
+            off = end
+        } else {
+            let expect = sp.numel * 2
+            let end = off + sp.n_bytes
+            if end > data.len() || sp.n_bytes != expect { fail ParaError { message: "truncated TPAR4 f16 tensor" } }
+            for i in 0u64..sp.numel {
+                let v = para_f16(std.bytes.load_u16_le(data, off + 2 * i))
+                if !std.f32.is_finite(v) { fail ParaError { message: "non-finite TPAR4 f16 weight" } }
+                vals.push(v)
+            }
+            off = end
+        }
+        tens.push(ParaTen { name: sp.name.clone(), v: vals })
+    }
+    if emb_q4.len() == 0 { fail ParaError { message: "missing TPAR4 emb.weight" } }
+    let lang_emb = para_take(mut tens, "lang_emb.weight", langs.len() * PARA_LANG)?
+    let inn = Linear.from_wb(para_take(mut tens, "in_proj.0.weight", PARA_D * PARA_IN)?, para_take(mut tens, "in_proj.0.bias", PARA_D)?, PARA_D, PARA_IN)
+    let in_nw = para_take(mut tens, "in_proj.1.weight", PARA_D)?
+    let in_nb = para_take(mut tens, "in_proj.1.bias", PARA_D)?
+    let pos = para_take(mut tens, "pos_emb.weight", PARA_POS * PARA_D)?
+    let layers: Vec<ParaLayer> = []
+    for l in 0u64..PARA_LAYERS {
+        let p = "encoder.layers.$l"
+        layers.push(ParaLayer {
+            qkv: Linear.from_wb(para_take(mut tens, "$p.self_attn.in_proj_weight", 3 * PARA_D * PARA_D)?, para_take(mut tens, "$p.self_attn.in_proj_bias", 3 * PARA_D)?, 3 * PARA_D, PARA_D),
+            out: Linear.from_wb(para_take(mut tens, "$p.self_attn.out_proj.weight", PARA_D * PARA_D)?, para_take(mut tens, "$p.self_attn.out_proj.bias", PARA_D)?, PARA_D, PARA_D),
+            ff1: Linear.from_wb(para_take(mut tens, "$p.linear1.weight", PARA_FFN * PARA_D)?, para_take(mut tens, "$p.linear1.bias", PARA_FFN)?, PARA_FFN, PARA_D),
+            ff2: Linear.from_wb(para_take(mut tens, "$p.linear2.weight", PARA_D * PARA_FFN)?, para_take(mut tens, "$p.linear2.bias", PARA_D)?, PARA_D, PARA_FFN),
+            n1w: para_take(mut tens, "$p.norm1.weight", PARA_D)?,
+            n1b: para_take(mut tens, "$p.norm1.bias", PARA_D)?,
+            n2w: para_take(mut tens, "$p.norm2.weight", PARA_D)?,
+            n2b: para_take(mut tens, "$p.norm2.bias", PARA_D)?,
+        })
+    }
+    Para {
+        langs: langs, tau_pp: tau_pp, tau_nl: tau_nl, emb_q4: emb_q4, emb_sc: emb_sc, lang_emb: lang_emb,
+        inn: inn, in_nw: in_nw, in_nb: in_nb, pos: pos, layers: layers,
+        h_nw: para_take(mut tens, "head.0.weight", 2 * PARA_D)?,
+        h_nb: para_take(mut tens, "head.0.bias", 2 * PARA_D)?,
+        h1: Linear.from_wb(para_take(mut tens, "head.1.weight", PARA_D * 2 * PARA_D)?, para_take(mut tens, "head.1.bias", PARA_D)?, PARA_D, 2 * PARA_D),
+        h3: Linear.from_wb(para_take(mut tens, "head.3.weight", 3 * PARA_D)?, para_take(mut tens, "head.3.bias", 3)?, 3, PARA_D),
+    }
+}
+
+pub fn Para.lang_id(m: Para, code: str) -> u64 {
+    let base = code.clone()
+    for i in 0u64..code.len() {
+        let c = std.text.byte(code, i)
+        if c == 45 || c == 95 { base = code[0..i].clone(); break }
+    }
+    for i in 0u64..m.langs.len() { if std.text.eq_ignore_ascii_case(m.langs[i], base) { return i } }
+    0
+}
+
+@overflow(wrap)
+priv fn para_fnv(bytes: [u8]) -> u32 {
+    let h: u32 = 2166136261
+    for b in bytes {
+        h = h ^ b.to_u32()
+        h = h * 16777619
+    }
+    h
+}
+
+priv fn para_u(c: std.text.Char) -> u32 { c }
+
+priv fn para_cjk(c: std.text.Char) -> bool {
+    let u: u32 = c
+    (u >= 0x3040 && u <= 0x30FF) || (u >= 0x3400 && u <= 0x4DBF) || (u >= 0x4E00 && u <= 0x9FFF) || (u >= 0xAC00 && u <= 0xD7AF)
+}
+
+priv fn para_chars(s: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = []
+    for c in s.chars() { out.push(c) }
+    out
+}
+
+priv fn para_from_chars(cs: [std.text.Char], a: u64, b: u64) -> str {
+    let s = ""
+    for i in a..b { std.text.push_char(mut s, cs[i]) }
+    s
+}
+
+priv fn Para.accum(m: Para, bucket: u64, mut out: Vec<f32>, off: u64) {
+    let sc = m.emb_sc[bucket]
+    let row = bucket * 32
+    for j in 0u64..32 {
+        let byte = m.emb_q4[row + j]
+        out[off + 2 * j] = out[off + 2 * j] + ((byte % 16).to_f32() - 8.0) * sc
+        out[off + 2 * j + 1] = out[off + 2 * j + 1] + ((byte / 16).to_f32() - 8.0) * sc
+    }
+}
+
+priv fn Para.embed_bag(m: Para, s: str, mut feat: Vec<f32>, off: u64) {
+    for i in 0u64..PARA_EMB { feat[off + i] = 0.0 }
+    let lower = std.text.lower(s.trim())
+    let padded = " $lower "
+    let chars = para_chars(padded)
+    let cjk = false
+    for c in chars { if para_cjk(c) { cjk = true } }
+    let n: u64 = if cjk { 2 } else { 3 }
+    if chars.len() < n {
+        m.accum(para_fnv(std.bytes.of_str(padded)).to_u64() % PARA_BUCKETS, mut feat, off)
+        return
+    }
+    let count: u64 = 0
+    for i in 0u64..(chars.len() - n + 1) {
+        let gram = para_from_chars(chars, i, i + n)
+        m.accum(para_fnv(std.bytes.of_str(gram)).to_u64() % PARA_BUCKETS, mut feat, off)
+        count += 1
+    }
+    if count > 0 {
+        let inv = 1.0 / count.to_f32()
+        for i in 0u64..PARA_EMB { feat[off + i] = feat[off + i] * inv }
+    }
+}
+
+priv fn para_lex(s: str) -> Set<str> {
+    let lower = std.text.lower(s.trim())
+    let chars = para_chars(lower)
+    let take = std.num.min(chars.len(), 220)
+    let cjk = false
+    for i in 0u64..take { if para_cjk(chars[i]) { cjk = true } }
+    let n: u64 = if cjk { 2 } else { 4 }
+    let set = Set.new()
+    if take < n {
+        if lower.len() > 0 { set.insert(lower) }
+        return set
+    }
+    for i in 0u64..(take - n + 1) { set.insert(para_from_chars(chars, i, i + n)) }
+    set
+}
+
+priv fn para_words(s: str) -> Set<str> {
+    let set = Set.new()
+    let cur = ""
+    for c in std.text.lower(s).chars() {
+        if std.text.is_alphanumeric(c) || para_u(c) == 95 {
+            std.text.push_char(mut cur, c)
+        } else if cur.len() > 0 {
+            if std.text.char_count(cur) >= 3 { set.insert(cur.clone()) }
+            cur = ""
+        }
+    }
+    if std.text.char_count(cur) >= 3 { set.insert(cur) }
+    set
+}
+
+priv fn para_jaccard(a: Set<str>, b: Set<str>) -> f32 {
+    if a.len() == 0 || b.len() == 0 { return 0.0 }
+    let inter: u64 = 0
+    for x in a.items_view() { if b.contains(x) { inter += 1 } }
+    inter.to_f32() / (a.len() + b.len() - inter).to_f32()
+}
+
+priv fn para_union(a: Set<str>, b: Set<str>) -> Set<str> {
+    let out = Set.new()
+    for x in a.items_view() { out.insert(x.clone()) }
+    for x in b.items_view() { out.insert(x.clone()) }
+    out
+}
+
+/// Break probabilities `[p_space, p_nl, p_pp]` before each sentence.
+pub fn Para.probs(m: Para, sents: [str], lang: str) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n = sents.len()
+    let out: Vec<f32> = []
+    if n == 0 { return out }
+    let lid = m.lang_id(lang)
+    let c_sets: Vec<Set<str>> = []
+    let w_sets: Vec<Set<str>> = []
+    for s in sents { c_sets.push(para_lex(s)); w_sets.push(para_words(s)) }
+    let feats: Vec<f32> = Vec.filled(n * PARA_IN, 0.0f32)
+    for i in 0u64..n {
+        let s = sents[i]
+        let chars = para_chars(s)
+        let head = para_from_chars(chars, 0, std.num.min(chars.len(), 24))
+        let body = para_from_chars(chars, 0, std.num.min(chars.len(), 220))
+        let tail = if chars.len() > 20 { para_from_chars(chars, chars.len() - 20, chars.len()) } else { s.clone() }
+        m.embed_bag(head, mut feats, i * PARA_IN)
+        m.embed_bag(body, mut feats, i * PARA_IN + PARA_EMB)
+        m.embed_bag(tail, mut feats, i * PARA_IN + 2 * PARA_EMB)
+        let clen = chars.len().to_f32()
+        let wlen = std.text.split(s.trim(), " ").len().to_f32()
+        let last: std.text.Char = 32
+        let first: std.text.Char = 32
+        if chars.len() > 0 { last = chars[chars.len() - 1]; first = chars[0] }
+        let sim1 = if i > 0 { para_jaccard(c_sets[i - 1], c_sets[i]) } else { 0.0 }
+        let sim2 = if i >= 2 { para_jaccard(para_union(c_sets[i - 1], c_sets[i - 2]), c_sets[i]) } else if i == 1 { sim1 } else { 0.0 }
+        let sim3 = 0.0
+        if i > 0 {
+            let u = Set.new()
+            let k0 = if i > 3 { i - 3 } else { 0 }
+            for k in k0..i { u = para_union(u, c_sets[k]) }
+            sim3 = para_jaccard(u, c_sets[i])
+        }
+        let simn = if i + 1 < n { para_jaccard(c_sets[i], c_sets[i + 1]) } else { 0.0 }
+        let wsim = if i > 0 { para_jaccard(w_sets[i - 1], w_sets[i]) } else { 0.0 }
+        let digit = false
+        for c in chars { if para_u(c) >= 48 && para_u(c) <= 57 { digit = true } }
+        let sc = i * PARA_IN + 3 * PARA_EMB
+        feats[sc] = std.f32.ln(1.0 + clen) / 5.0
+        feats[sc + 1] = std.f32.ln(1.0 + wlen) / 4.0
+        feats[sc + 2] = if para_u(last) == 63 || para_u(last) == 0x61F || para_u(last) == 0xFF1F { 1.0 } else { 0.0 }
+        feats[sc + 3] = if para_u(last) == 33 || para_u(last) == 0xFF01 { 1.0 } else { 0.0 }
+        feats[sc + 4] = if para_u(last) == 58 { 1.0 } else { 0.0 }
+        feats[sc + 5] = if s.ends_with("...") || s.ends_with("…") { 1.0 } else { 0.0 }
+        feats[sc + 6] = if digit { 1.0 } else { 0.0 }
+        let fu: u32 = first
+        feats[sc + 7] = if fu == 34 || fu == 39 || fu == 0xAB || fu == 0x201C || fu == 0x2014 || fu == 45 { 1.0 } else { 0.0 }
+        feats[sc + 8] = sim1
+        feats[sc + 9] = sim2
+        feats[sc + 10] = sim3
+        feats[sc + 11] = simn
+        feats[sc + 12] = wsim
+        feats[sc + 13] = 0.0
+        feats[sc + 14] = 0.0
+        for c in 0u64..PARA_LANG { feats[sc + PARA_SCALARS + c] = m.lang_emb[lid * PARA_LANG + c] }
+    }
+    let lin = m.inn.rows(feats, n)
+    let h: Vec<f32> = Vec.filled(n * PARA_D, 0.0f32)
+    for i in 0u64..n {
+        let row: Vec<f32> = []
+        for d in 0u64..PARA_D { row.push(lin[i * PARA_D + d]) }
+        let nrm = para_ln(row, m.in_nw, m.in_nb)
+        let pos = std.num.min(i, PARA_POS - 1)
+        for d in 0u64..PARA_D { h[i * PARA_D + d] = para_gelu(nrm[d]) + m.pos[pos * PARA_D + d] }
+    }
+    let inv = 1.0 / std.f32.sqrt(PARA_HD.to_f32())
+    for li in 0u64..m.layers.len() {
+        let l = m.layers[li]
+        let nrm: Vec<f32> = Vec.filled(n * PARA_D, 0.0f32)
+        for i in 0u64..n {
+            let row: Vec<f32> = []
+            for d in 0u64..PARA_D { row.push(h[i * PARA_D + d]) }
+            let y = para_ln(row, l.n1w, l.n1b)
+            for d in 0u64..PARA_D { nrm[i * PARA_D + d] = y[d] }
+        }
+        let qkv = l.qkv.rows(nrm, n)
+        let attn: Vec<f32> = Vec.filled(n * PARA_D, 0.0f32)
+        for hd in 0u64..PARA_HEADS {
+            let ho = hd * PARA_HD
+            for i in 0u64..n {
+                let scores: Vec<f32> = Vec.filled(n, 0.0f32)
+                let mx: f32 = std.f32.NEG_INFINITY
+                for j in 0u64..n {
+                    let dot: f32 = 0.0
+                    for d in 0u64..PARA_HD { dot += qkv[i * 3 * PARA_D + ho + d] * qkv[j * 3 * PARA_D + PARA_D + ho + d] }
+                    scores[j] = dot * inv
+                    if scores[j] > mx { mx = scores[j] }
+                }
+                let sum: f32 = 0.0
+                for j in 0u64..n { scores[j] = std.f32.exp(scores[j] - mx); sum += scores[j] }
+                for j in 0u64..n {
+                    let w = scores[j] / sum
+                    for d in 0u64..PARA_HD { attn[i * PARA_D + ho + d] = attn[i * PARA_D + ho + d] + w * qkv[j * 3 * PARA_D + 2 * PARA_D + ho + d] }
+                }
+            }
+        }
+        let proj = l.out.rows(attn, n)
+        for k in 0u64..h.len() { h[k] = h[k] + proj[k] }
+        for i in 0u64..n {
+            let row: Vec<f32> = []
+            for d in 0u64..PARA_D { row.push(h[i * PARA_D + d]) }
+            let y = para_ln(row, l.n2w, l.n2b)
+            for d in 0u64..PARA_D { nrm[i * PARA_D + d] = y[d] }
+        }
+        let mid = l.ff1.rows(nrm, n)
+        for k in 0u64..mid.len() { mid[k] = para_gelu(mid[k]) }
+        let proj2 = l.ff2.rows(mid, n)
+        for k in 0u64..h.len() { h[k] = h[k] + proj2[k] }
+    }
+    let pairs: Vec<f32> = Vec.filled(n * 2 * PARA_D, 0.0f32)
+    for i in 0u64..n {
+        let prev = if i == 0 { 0 } else { i - 1 }
+        let tmp: Vec<f32> = []
+        for d in 0u64..PARA_D { tmp.push(h[prev * PARA_D + d]) }
+        for d in 0u64..PARA_D { tmp.push(h[i * PARA_D + d]) }
+        let y = para_ln(tmp, m.h_nw, m.h_nb)
+        for d in 0u64..(2 * PARA_D) { pairs[i * 2 * PARA_D + d] = y[d] }
+    }
+    let h1 = m.h1.rows(pairs, n)
+    for k in 0u64..h1.len() { h1[k] = para_gelu(h1[k]) }
+    let logits = m.h3.rows(h1, n)
+    for i in 0u64..n {
+        let a = logits[i * 3]
+        let b = logits[i * 3 + 1]
+        let c = logits[i * 3 + 2]
+        let mx = std.f32.max(a, std.f32.max(b, c))
+        let e0 = std.f32.exp(a - mx)
+        let e1 = std.f32.exp(b - mx)
+        let e2 = std.f32.exp(c - mx)
+        let invs = 1.0 / (e0 + e1 + e2)
+        out.push(e0 * invs)
+        out.push(e1 * invs)
+        out.push(e2 * invs)
+    }
+    out
+}
+
+priv fn para_trim_end(s: str) -> str {
+    let chars = para_chars(s)
+    let n = chars.len()
+    while n > 0 {
+        let u: u32 = chars[n - 1]
+        if u == 34 || u == 39 || u == 0xBB || u == 0x201D || u == 41 || u == 93 { n -= 1 } else { break }
+    }
+    para_from_chars(chars, 0, n)
+}
+
+priv fn para_sent_end(s: str) -> bool {
+    let t = para_trim_end(s)
+    if t.ends_with("...") || t.ends_with("…") { return false }
+    let chars = para_chars(t)
+    if chars.len() == 0 { return false }
+    let u: u32 = chars[chars.len() - 1]
+    u == 46 || u == 33 || u == 63 || u == 0x3002 || u == 0xFF1F || u == 0xFF01 || u == 0x61F || u == 0x964 || u == 0x965 || u == 0x17D4 || u == 0x17D5 || u == 0x104B || u == 0x1362 || u == 0x589 || u == 0x6D4 || u == 0xF0D
+}
+
+priv fn para_lower_start(s: str) -> bool {
+    for c in s.chars() {
+        if std.text.is_alphabetic(c) {
+            return std.text.lower_char(c) == c && std.text.upper_char(c) != c
+        }
+    }
+    false
+}
+
+priv fn para_join(ws: [ParaWord]) -> str {
+    let out = ""
+    for i in 0u64..ws.len() {
+        if ws[i].text == "\n" || ws[i].text == "\n\n" { continue }
+        if i > 0 && !ws[i].join && out.len() > 0 { out.push(" ") }
+        out.push(ws[i].text)
+    }
+    out
+}
+
+priv fn para_split(ws: Vec<ParaWord>) -> Vec<Vec<ParaWord>> {
+    let words: Vec<ParaWord> = []
+    for w in ws { if w.text != "\n" && w.text != "\n\n" { words.push(ParaWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join }) } }
+    let out: Vec<Vec<ParaWord>> = []
+    let cur: Vec<ParaWord> = []
+    for i in 0u64..words.len() {
+        let ends = para_sent_end(words[i].text)
+        let next_lower = i + 1 < words.len() && para_lower_start(words[i + 1].text)
+        cur.push(ParaWord { text: words[i].text.clone(), start: words[i].start, end: words[i].end, join: words[i].join })
+        if ends && !next_lower {
+            out.push(cur.view_of().to_vec())
+            cur = []
+        }
+    }
+    if cur.len() > 0 { out.push(cur) }
+    out
+}
+
+priv fn para_words_of(text: str) -> Vec<ParaWord> {
+    let out: Vec<ParaWord> = []
+    for w in std.text.split(text.trim(), " ") {
+        if w.len() == 0 { continue }
+        out.push(ParaWord { text: w.clone(), start: 0.0, end: 0.0, join: false })
+    }
+    out
+}
+
+/// Format a finished transcript: insert `\n` / `\n\n` when the text is long enough.
+pub fn Para.format(m: Para, text: str, lang: str) -> str needs { std.tasks.Tasks } {
+    let pieces = para_split(para_words_of(text))
+    let n = pieces.len()
+    if n == 0 { return "" }
+    if n == 1 { return para_join(pieces[0]) }
+    let sents: Vec<str> = []
+    let total: u64 = 0
+    for p in pieces {
+        let t = para_join(p)
+        total += std.text.char_count(t)
+        sents.push(t)
+    }
+    if total < MIN_PARA_CHARS { return text.trim().clone() }
+    let all: Vec<f32> = Vec.filled(n * 3, 0.0f32)
+    for i in 0u64..n { all[i * 3] = 1.0 }
+    let start: u64 = 0
+    while start < n {
+        let end = std.num.min(start + 60, n)
+        let win: Vec<str> = []
+        for i in start..end { win.push(sents[i].clone()) }
+        let pr = m.probs(win, lang)
+        let write_from = if start == 0 { 1 } else { std.num.min(4, pr.len() / 3) }
+        for k in write_from..(pr.len() / 3) {
+            all[(start + k) * 3] = pr[k * 3]
+            all[(start + k) * 3 + 1] = pr[k * 3 + 1]
+            all[(start + k) * 3 + 2] = pr[k * 3 + 2]
+        }
+        if end >= n { break }
+        start += 56
+    }
+    let tau_pp = std.f32.max(m.tau_pp, BALANCED_TAU_PP)
+    let preds: Vec<u64> = Vec.filled(n, 0)
+    for i in 1u64..n {
+        let p1 = all[i * 3 + 1]
+        let p2 = all[i * 3 + 2]
+        if p1 >= m.tau_nl && p1 >= p2 { preds[i] = 1 }
+        else if p2 >= tau_pp { preds[i] = 2 }
+    }
+    let last_brk: u64 = 0
+    for i in 1u64..n {
+        if preds[i] == 2 {
+            let para_chars: u64 = 0
+            for k in last_brk..i { para_chars += std.text.char_count(sents[k]) }
+            if i - last_brk < MIN_BLOCK_SENTS || para_chars < MIN_BLOCK_CHARS { preds[i] = 0 }
+            else { last_brk = i }
+        } else if preds[i] == 1 { last_brk = i }
+    }
+    last_brk = 0
+    let i: u64 = 1
+    while i < n {
+        if preds[i] != 0 { last_brk = i; i += 1; continue }
+        if i - last_brk >= 8 {
+            let lo = last_brk + 3
+            let hi = std.num.min(i, n - 1)
+            let best = lo
+            for j in lo..=hi { if all[j * 3 + 2] > all[best * 3 + 2] { best = j } }
+            if all[best * 3 + 2] >= 0.22 {
+                preds[best] = 2
+                last_brk = best
+                i = best + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    let out = ""
+    for idx in 0u64..n {
+        if idx > 0 && preds[idx] != 0 {
+            if preds[idx] == 2 { out.push("\n\n") } else { out.push("\n") }
+        } else if idx > 0 { out.push(" ") }
+        out.push(sents[idx])
+    }
+    out
+}

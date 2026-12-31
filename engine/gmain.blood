@@ -742,12 +742,43 @@ priv fn cmd_lid(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tas
     0
 }
 
+/// para TINYPAR [--lang CODE] [--probs] TEXT.txt: paragraph breaks, or per-sentence break probabilities.
+priv fn cmd_para(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, ParaError, std.Malformed } {
+    let lang = "en"
+    let probs = false
+    let path = ""
+    let k: u64 = 2
+    while k < a.len() {
+        if a[k] == "--lang" && k + 1 < a.len() { lang = a[k + 1].clone(); k += 2; continue }
+        if a[k] == "--probs" { probs = true; k += 1; continue }
+        if path.len() == 0 { path = a[k].clone(); k += 1; continue }
+        std.sys.Stdio.eprintln("unknown option ${a[k]}")
+        return 2
+    }
+    if path.len() == 0 { std.sys.Stdio.eprintln("para needs a text file"); return 2 }
+    let m = Para.load(std.sys.Fs.read(a[1])?)?
+    let text = std.sys.Fs.read_text(path)?
+    if probs {
+        let sents: Vec<str> = []
+        for line in std.text.lines(text) { if line.trim().len() > 0 { sents.push(line.trim().clone()) } }
+        let p = m.probs(sents, lang)
+        let out = ""
+        for i in 0u64..sents.len() {
+            out.push("${p[i * 3]} ${p[i * 3 + 1]} ${p[i * 3 + 2]}\n")
+        }
+        std.sys.Stdio.write_out(std.bytes.of_str(out))?
+        return 0
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str("${m.format(text, lang)}\n"))?
+    0
+}
+
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi]\n      language ID; --vad keeps speech only; --allow restricts to installed codes\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
+    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi]\n      language ID; --vad keeps speech only; --allow restricts to installed codes\n  mochi-engine para TINYPAR FILE.txt [--lang CODE] [--probs]\n      paragraph breaks; --probs prints space/newline/paragraph scores per line\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
     2
 }
 
-pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadError, LidError } {
+pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadError, LidError, ParaError, std.Malformed } {
     provide { std.sys.Host } {
         provide { GpuSys } {
             let a = std.os.args()
@@ -759,6 +790,7 @@ pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadEr
                 "transcribe" => provide { std.tasks.PoolTasks } { run_transcribe(a) }
                 "live" => provide { std.tasks.PoolTasks } { run_live(a) }
                 "lid" => provide { std.tasks.PoolTasks } { cmd_lid(a)? }
+                "para" => provide { std.tasks.PoolTasks } { cmd_para(a)? }
                 "fbcheck" => provide { std.tasks.PoolTasks } { cmd_fbcheck(a)? }
                 "headcheck" => provide { std.tasks.PoolTasks } { cmd_headcheck(a)? }
                 "beambench" => cmd_beambench(a)?

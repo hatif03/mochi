@@ -67,6 +67,10 @@ How to add a row: date, machine, command, metric, value, source. If a number is 
 | L43 | Blood tinylid restrict, `hi.wav` allow `en,ru,uk` | top-1 `en`; Blood 0.0022306247; TinyASR 0.0021819135 | `--allow en,ru,uk` |
 | L44 | Blood tinylid wall, `en.wav` with VAD | 2.820 s | first timed process after lid build; includes load |
 | L45 | TinyASR tinylid wall, `en.wav` with VAD | 0.450 s | same clip; `tinyasr-smoke lid`; includes load |
+| L46 | Blood tinypar vs TinyASR, first `para_en.txt` sentence | Blood 0.03343068 / 0.84173363 / 0.12483564; TinyASR 0.03343074 / 0.84173214 / 0.12483714 | `para tinypar.tpar fixtures/para_en.txt --lang en --probs` |
+| L47 | Blood tinypar format vs TinyASR, `para_long.txt` | match; one paragraph break after the sixth sentence | `para tinypar.tpar fixtures/para_long.txt --lang en` |
+| L48 | Blood tinypar wall, `para_long.txt` | 0.172 s | includes load |
+| L49 | TinyASR tinypar wall, `para_long.txt` | 0.070 s | `tinyasr-smoke para`; includes load |
 
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency, idle RAM of a Mochi process, WER, Metal decoder on Apple Silicon.
 
@@ -157,3 +161,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L15–L29: Windows engine build, six-fixture CPU transcript match, and first Blood CPU wall times. |
 | 2027-01-01 | L30–L37: Japanese Zapformer CPU match and fixture size. |
 | 2027-01-01 | L38–L45: Blood tinylid top-1 match on five fixtures, restrict-to-installed, and wall times. |
+| 2027-01-01 | L46–L49: Blood tinypar probability and format match, plus wall times. |
