@@ -1,5 +1,6 @@
 vendor/blood/
 vendor/open-bot-avatar/
+vendor/tinyasr/.git/
 /tinyasr.blood/
 models/
 target/
