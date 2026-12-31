@@ -51,6 +51,14 @@ How to add a row: date, machine, command, metric, value, source. If a number is 
 | L27 | Blood CPU wall, `ur` 4.128 s audio | 5.045 s total; load 0.590 s; encoder 2.433 s; decoder 2.019 s | same |
 | L28 | Blood CPU wall, `zh-Hans` 4.368 s audio | 5.814 s total; load 0.763 s; encoder 2.722 s; decoder 2.325 s | same |
 | L29 | `zh.tzf` on disk | local file present | gitignored pack |
+| L30 | Blood CPU beam-4 vs TinyASR oracle, `ja` | match | `transcribe ja.tzf fixtures/ja.wav --lang ja --cpu --beam 4` |
+| L31 | Blood CPU beam-4 vs TinyASR oracle, `ja-Hira` | match | same pack, `--lang ja-Hira` |
+| L32 | Blood CPU beam-4 vs TinyASR oracle, `ja-Kana` | match | same pack, `--lang ja-Kana` |
+| L33 | Blood CPU wall, `ja` 5.592 s audio | 8.794 s total; load 1.165 s; encoder 5.649 s; decoder 1.973 s | `--cpu --beam 4 --time`; first process after Zapformer build |
+| L34 | Blood CPU wall, `ja-Hira` 5.592 s audio | 9.462 s total; load 1.804 s; encoder 6.182 s; decoder 1.470 s | same command, later process |
+| L35 | Blood CPU wall, `ja-Kana` 5.592 s audio | 5.548 s total; load 0.487 s; encoder 3.593 s; decoder 1.465 s | same command, later process |
+| L36 | `ja.tzf` on disk | 43,302,166 bytes | local file |
+| L37 | `ja.wav` fixture | 179,022 bytes; 5.592 s | edge-tts `ja-JP-NanamiNeural`, 16 kHz mono s16 |
 
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency, idle RAM of a Mochi process, WER, Metal decoder on Apple Silicon.
 

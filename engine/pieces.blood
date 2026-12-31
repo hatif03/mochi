@@ -137,7 +137,7 @@ pub struct Engine {
     pub vad: Vad
     pub vs: VadStream
     pub cpu: bool
-    pub enc: Encoder
+    pub enc: SpeechEnc
     pub lang: LangInfo
     pub has_eou: bool
 }

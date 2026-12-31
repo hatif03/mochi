@@ -306,7 +306,7 @@ priv fn open_run(force_cpu: bool) -> (Dev, bool) needs { GpuSys, std.sys.Fs, std
     (d, false)
 }
 
-priv fn apply_lang(mut m: Encoder, mut r: Rnnt, k: u64) {
+priv fn apply_lang(mut m: SpeechEnc, mut r: Rnnt, k: u64) {
     m.set_lang(k)
     r.set_lang(k)
 }
@@ -318,19 +318,20 @@ priv fn cmd_transcribe_vad(a: [str], vad_path: str, timing: bool, lang: str, for
     let (lk, li) = pick_lang(tz, lang)?
     let (on, off) = vad_pair(tz)
     let has = has_head(tz)
-    let m = Encoder.load(mut tz)?
+    let m = SpeechEnc.load(mut tz)?
     let r = Rnnt.load(mut tz)?
     apply_lang(mut m, mut r, lk)
     let h: Option<Head> = if has { .Some(Head.load(mut tz)?) } else { .None }
     let pieces = tz.pieces.clone()
     let vad = Vad.load(std.sys.Fs.read(vad_path)?)?
-    let (d, cpu) = open_run(force_cpu)?
+    let (d, cpu0) = open_run(force_cpu)?
+    let cpu = cpu0 || m.is_zap()
     d.prof = (std.sys.Env.var("TA_KPROF") ?? "").len() > 0
     let g: Option<GEnc> = .None
     let gd: Option<GDec> = .None
     if !cpu {
         gd = .Some(GDec.upload(mut d, r)?)
-        g = .Some(GEnc.upload_b(mut d, m, 3200, 1)?)
+        if m.zip is .Some(zm) { g = .Some(GEnc.upload_b(mut d, zm, 3200, 1)?) }
     }
     let t1 = std.perf.now_ns()
     let x = read_wav(std.sys.Fs.read(a[2])?)?
@@ -404,11 +405,12 @@ priv fn cmd_transcribe(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, 
     let t0 = std.perf.now_ns()
     let tz = Tzf.parse(std.sys.Fs.read(a[1])?, keep_all)?
     let (lk, li) = pick_lang(tz, lang)?
-    let m = Encoder.load(mut tz)?
+    let m = SpeechEnc.load(mut tz)?
     let r = Rnnt.load(mut tz)?
     apply_lang(mut m, mut r, lk)
     let pieces = tz.pieces.clone()
-    let (d, cpu) = open_run(cpu_flag)?
+    let (d, cpu0) = open_run(cpu_flag)?
+    let cpu = cpu0 || m.is_zap()
     let gd: Option<GDec> = if cpu { .None } else { .Some(GDec.upload(mut d, r)?) }
     let t1 = std.perf.now_ns()
     let x = read_wav(std.sys.Fs.read(a[2])?)?
@@ -442,7 +444,8 @@ priv fn cmd_transcribe(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, 
             frames.push(te)
         }
     } else if np > 0 {
-        let g = GEnc.upload_b(mut d, m, max_t, bmax)?
+        let .Some(zm) = m.zip else { fail TzfError { message: "GPU encoder needs a Zipformer2 pack" } }
+        let g = GEnc.upload_b(mut d, zm, max_t, bmax)?
         let q: u64 = 0
         while q < np {
             let e = q + 1
@@ -567,18 +570,19 @@ priv fn cmd_live(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.sy
     let (lk, li) = pick_lang(tz, lang)?
     let (on, off) = vad_pair(tz)
     let has = has_head(tz)
-    let m = Encoder.load(mut tz)?
+    let m = SpeechEnc.load(mut tz)?
     let r = Rnnt.load(mut tz)?
     apply_lang(mut m, mut r, lk)
     let h: Option<Head> = if has { .Some(Head.load(mut tz)?) } else { .None }
     let pieces = tz.pieces.clone()
     let vad = Vad.load(std.sys.Fs.read(vad_path)?)?
-    let (d, cpu) = open_run(cpu_flag)?
+    let (d, cpu0) = open_run(cpu_flag)?
+    let cpu = cpu0 || m.is_zap()
     let g: Option<GEnc> = .None
     let gd: Option<GDec> = .None
     if !cpu {
         gd = .Some(GDec.upload(mut d, r)?)
-        g = .Some(GEnc.upload_b(mut d, m, 3200, 1)?)
+        if m.zip is .Some(zm) { g = .Some(GEnc.upload_b(mut d, zm, 3200, 1)?) }
     }
     let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: VadStream.new(0, on, off), cpu: cpu, enc: m, lang: li, has_eou: has }
     let s = Live.new(move e, move pieces, 4, !zero)

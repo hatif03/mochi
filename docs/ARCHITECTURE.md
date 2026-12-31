@@ -53,6 +53,7 @@ Mochi engine in `engine/`:
 | `fbank.blood` | 80-bin features |
 | `vad.blood` | Silero VAD, 512-sample chunks |
 | `encoder.blood` | CPU Zipformer2, language vector added to encoder frames |
+| `zapformer.blood` | CPU Zapformer for `arch=1` packs; `SpeechEnc` picks Zipformer2 or Zapformer |
 | `gpu_encoder.blood` / `gdec.blood` / `kernels.metal` | Metal (or CPU emulator) encoder and RNN-T |
 | `rnnt.blood` | Decoder + joiner; language rows, LSTM, `lang_dec`, TDT |
 | `pieces.blood` | File pipeline, cut at sentence ends |
@@ -69,7 +70,7 @@ Engine work still open before product claims:
 1. WASAPI mic with the same 16 kHz mono float32 contract
 2. Keep `--cpu` as the numeric check against GPU output (`check` wants max abs diff < 0.01)
 3. Metal GPU decoder still needs LSTM, `lang_dec`, and TDT; CPU already has them
-4. Zapformer encoder for `arch=1` packs
+4. Metal Zapformer encoder; Windows CPU Zapformer already matches Japanese TinyASR
 
 Audio contract from the tinyasr skill: mono float32, 16 kHz, samples in [-1, 1]. File mode for recordings. Session / live mode for the microphone.
 

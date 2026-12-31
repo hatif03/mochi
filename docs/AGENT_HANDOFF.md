@@ -16,7 +16,7 @@ Build Mochi: a local-first, open-source Wispr Flow alternative. The shipping app
 - TinyASR Rust vendor tree: `vendor/tinyasr/`
 - Smoke binary: `tools/tinyasr-smoke/`
 - Pack census: `docs/PACK_CENSUS.json` and `tools/pack_census.py`
-- Local models: `models/en-ru-uk.tzf`, `models/hi-mr-ur.tzf`, `models/zh.tzf`, `models/silero_vad.onnx`, `models/tinylid.bin`, `models/tinypar.tpar`
+- Local models: `models/en-ru-uk.tzf`, `models/hi-mr-ur.tzf`, `models/zh.tzf`, `models/ja.tzf`, `models/silero_vad.onnx`, `models/tinylid.bin`, `models/tinypar.tpar`
 - WAV fixtures and TinyASR oracles: `fixtures/*.wav`, `fixtures/oracle/*.txt`
 - Product docs in `docs/`
 - Avatar: `assets/avatar/mochi.json`
@@ -66,15 +66,16 @@ python tools/pack_census.py
 - Build `engine/` with Blood 0.0.28 on Apple Silicon macOS 15+.
 - Run Metal transcribe/live on the shared WAV fixtures.
 - After decoder parity, confirm `en`, `ru`, `hi` language selection on Metal.
+- Run `ja.tzf` with `fixtures/ja.wav` on the Mac CPU path (`--lang ja`, `ja-Hira`, `ja-Kana`). Metal Zapformer is not ported yet.
 - Confirm mic permission, Accessibility paste, overlay, hotkey.
 - Record wall clock, peak RAM, transcript diff versus TinyASR Rust and versus previous Mochi Mac build.
 - Do not claim a speed win unless the ledger has the new Mac numbers.
 
 ## Current engine status
 
-Windows CPU file transcribe matches TinyASR on `en`, `ru`, `hi`, `hi-Deva`, `ur`, and `zh-Hans` (METRICS L17–L22). `--lang` selects the pack row. Packs with `joiner.duration_linear` use TDT greedy/beam. Language writing rules (`ends`, `full_stop`, `units=char`) are applied.
+Windows CPU file transcribe matches TinyASR on `en`, `ru`, `hi`, `hi-Deva`, `ur`, `zh-Hans`, `ja`, `ja-Hira`, and `ja-Kana` (METRICS L17–L22, L30–L32). `--lang` selects the pack row. Packs with `joiner.duration_linear` use TDT greedy/beam. Language writing rules (`ends`, `full_stop`, `units=char`) are applied. Zapformer (`arch=1`) packs load through `engine/zapformer.blood`; Japanese uses decoder conv2 and `lang_size=0`. Zapformer currently runs on the CPU encoder only.
 
-Still open: Zapformer (`arch=1`) packs, tinylid/tinypar in Blood, language setup/download, dictation shell, rewrite. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports.
+Still open: tinylid/tinypar in Blood, language setup/download, dictation shell, rewrite. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
 
 ## Do not claim yet
 
