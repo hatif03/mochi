@@ -59,6 +59,14 @@ How to add a row: date, machine, command, metric, value, source. If a number is 
 | L35 | Blood CPU wall, `ja-Kana` 5.592 s audio | 5.548 s total; load 0.487 s; encoder 3.593 s; decoder 1.465 s | same command, later process |
 | L36 | `ja.tzf` on disk | 43,302,166 bytes | local file |
 | L37 | `ja.wav` fixture | 179,022 bytes; 5.592 s | edge-tts `ja-JP-NanamiNeural`, 16 kHz mono s16 |
+| L38 | Blood tinylid vs TinyASR, `en.wav` | top-1 `en`; Blood 0.912065; TinyASR 0.9122694 | `mochi-engine lid tinylid.bin fixtures/en.wav --vad silero_vad.onnx` vs `tinyasr-smoke lid` |
+| L39 | Blood tinylid vs TinyASR, `hi.wav` | top-1 `hi`; Blood 0.83916354; TinyASR 0.8365917 | same, Hindi fixture |
+| L40 | Blood tinylid vs TinyASR, `ja.wav` | top-1 `ja`; Blood 0.9723856; TinyASR 0.97248995 | same, Japanese fixture |
+| L41 | Blood tinylid vs TinyASR, `ru.wav` | top-1 `ru`; Blood 0.52091384; TinyASR 0.52104044 | same, Russian fixture |
+| L42 | Blood tinylid vs TinyASR, `zh-Hans.wav` | top-1 `zh`; Blood 0.9751898; TinyASR 0.9752567 | same, Chinese fixture |
+| L43 | Blood tinylid restrict, `hi.wav` allow `en,ru,uk` | top-1 `en`; Blood 0.0022306247; TinyASR 0.0021819135 | `--allow en,ru,uk` |
+| L44 | Blood tinylid wall, `en.wav` with VAD | 2.820 s | first timed process after lid build; includes load |
+| L45 | TinyASR tinylid wall, `en.wav` with VAD | 0.450 s | same clip; `tinyasr-smoke lid`; includes load |
 
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency, idle RAM of a Mochi process, WER, Metal decoder on Apple Silicon.
 
@@ -147,3 +155,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | --- | --- |
 | 2027-01-01 | Ledger created. Local L1–L14 recorded. Upstream B/T/C copied with sources. Targets G1–G7 set. |
 | 2027-01-01 | L15–L29: Windows engine build, six-fixture CPU transcript match, and first Blood CPU wall times. |
+| 2027-01-01 | L30–L37: Japanese Zapformer CPU match and fixture size. |
+| 2027-01-01 | L38–L45: Blood tinylid top-1 match on five fixtures, restrict-to-installed, and wall times. |

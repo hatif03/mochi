@@ -91,8 +91,28 @@ fn transcribe_wav(models: &Models, lang: &str, path: &Path) -> Result<String, St
         .join(" "))
 }
 
+fn lid_wav(dir: &Path, wav: &Path, allow: &[String]) {
+    let vad = std::fs::read(dir.join("silero_vad.onnx")).expect("read vad");
+    let mut detector = lid::Model::from_file(dir.join("tinylid.bin")).expect("load tinylid");
+    detector.set_vad(&vad).expect("tinylid vad");
+    detector.set_threads(4);
+    let pcm = read_wav_f32(wav).expect("wav");
+    let cands: Vec<&str> = allow.iter().map(String::as_str).collect();
+    match detector.detect(&pcm, &cands) {
+        Some((lang, p)) => println!("{lang} {p}"),
+        None => println!(""),
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if args.get(1).map(String::as_str) == Some("lid") {
+        let wav = PathBuf::from(args.get(2).expect("wav"));
+        let dir = args.get(3).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("models"));
+        let allow: Vec<String> = args.get(4).map(|s| s.split(',').map(|c| c.to_string()).collect()).unwrap_or_default();
+        lid_wav(&dir, &wav, &allow);
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("transcribe") {
         let pack = args.get(2).expect("pack");
         let wav = PathBuf::from(args.get(3).expect("wav"));

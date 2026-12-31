@@ -60,8 +60,9 @@ Mochi engine in `engine/`:
 | `live.blood` | Live session, 40 ms frames, re-decode every 0.32 s, end-of-turn head |
 | `head.blood` | End-of-turn |
 | `text.blood` | Token tidy-up |
+| `lid.blood` | tinylid TLID v1 language ID; VAD speech; restrict to installed codes |
 | `dev.blood` / `metal_bridge.*` | Device + mic FFI |
-| `gmain.blood` | CLI: transcribe, live, check, bench |
+| `gmain.blood` | CLI: transcribe, live, lid, check, bench |
 
 Oracle: TinyASR Rust at commit `c2e03f2`, via `engine/reference/`. Local smoke: `tools/tinyasr-smoke`.
 

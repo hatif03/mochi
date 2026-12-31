@@ -20,6 +20,7 @@ Windows uses the CPU encoder and CPU decoder. Apple Silicon keeps the Metal path
 ```
 mochi-engine transcribe MODEL.tzf FILE.wav --lang en [--vad silero_vad.onnx] [--cpu] [--time]
 mochi-engine live MODEL.tzf --vad silero_vad.onnx --lang en [--mic | FILE.wav]
+mochi-engine lid TINYLID FILE.wav --vad silero_vad.onnx [--allow en,hi]
 ```
 
 `--lang` is one TinyASR code from the pack. `--cpu` forces the CPU encoder. On Windows the CPU path is the default.

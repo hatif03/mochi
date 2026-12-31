@@ -1,0 +1,591 @@
+/// tinylid: Whisper-tiny encoder language ID (TLID v1). Weights dequantized to f32 on load.
+namespace ta
+
+pub struct LidError { pub message: str }
+
+priv const LID_FFT: u64 = 400
+priv const LID_HOP: u64 = 160
+priv const LID_BINS: u64 = 201
+priv const LID_MAX: u64 = 480000
+priv const LID_POS: u64 = 1500
+
+pub struct LidLayer {
+    pub ln1w: Vec<f32>
+    pub ln1b: Vec<f32>
+    pub qkv: Linear
+    pub o: Linear
+    pub ln2w: Vec<f32>
+    pub ln2b: Vec<f32>
+    pub fc1: Linear
+    pub fc2: Linear
+}
+
+pub struct Lid {
+    pub n_mels: u64
+    pub d: u64
+    pub heads: u64
+    pub langs: Vec<str>
+    pub sisters: Vec<Vec<u64>>
+    pub mel: Vec<f32>
+    pub hann: Vec<f32>
+    pub pos: Vec<f32>
+    pub conv1: Linear
+    pub conv2: Linear
+    pub layers: Vec<LidLayer>
+    pub ln_out_w: Vec<f32>
+    pub ln_out_b: Vec<f32>
+    pub pool: Vec<f32>
+    pub pool_b: f32
+    pub norm_w: Vec<f32>
+    pub norm_b: Vec<f32>
+    pub head: Linear
+}
+
+priv struct LidRd { pub b: Vec<u8>, pub p: u64 }
+
+priv fn lid_need(r: LidRd, n: u64) fails { LidError } {
+    if r.p + n > r.b.len() { fail LidError { message: "tinylid file truncated" } }
+}
+
+priv fn lid_u8(mut r: LidRd) -> u64 fails { LidError } {
+    lid_need(r, 1)?
+    let v = r.b[r.p].to_u64()
+    r.p += 1
+    v
+}
+
+priv fn lid_u32(mut r: LidRd) -> u64 fails { LidError } {
+    lid_need(r, 4)?
+    let v = std.bytes.load_u32_le(r.b, r.p).to_u64()
+    r.p += 4
+    v
+}
+
+priv fn lid_f16(h: u16) -> f32 { std.f16.to_f32(std.f16.from_bits(h)) }
+
+priv fn lid_f32s(mut r: LidRd, n: u64) -> Vec<f32> fails { LidError } {
+    lid_need(r, n * 4)?
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0u64..n {
+        out.push(std.f32.from_bits(std.bytes.load_u32_le(r.b, r.p)))
+        r.p += 4
+    }
+    out
+}
+
+priv fn lid_mat(mut r: LidRd, rows: u64, cols: u64) -> Vec<f32> fails { LidError } {
+    let kind = lid_u8(mut r)?
+    if lid_u32(mut r)? != rows || lid_u32(mut r)? != cols { fail LidError { message: "tinylid: unexpected tensor shape" } }
+    let n = rows * cols
+    if kind == 0 { return lid_f32s(mut r, n)? }
+    if kind != 1 { fail LidError { message: "tinylid: unknown tensor kind" } }
+    let group = lid_u32(mut r)?
+    if group == 0 || n % group != 0 || n % 2 != 0 { fail LidError { message: "tinylid: bad quantization group" } }
+    lid_need(r, n / group * 2 + n / 2)?
+    let scales: Vec<f32> = []
+    for _i in 0u64..(n / group) {
+        scales.push(lid_f16(std.bytes.load_u16_le(r.b, r.p)))
+        r.p += 2
+    }
+    let packed_at = r.p
+    r.p += n / 2
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0u64..n {
+        let byte = r.b[packed_at + i / 2]
+        let q = if i % 2 == 0 { byte % 16 } else { byte / 16 }
+        out.push((q.to_f32() - 8.0) * scales[i / group])
+    }
+    out
+}
+
+priv fn lid_vec(mut r: LidRd, n: u64) -> Vec<f32> fails { LidError } { lid_mat(mut r, n, 1)? }
+
+priv fn lid_linear(mut r: LidRd, rows: u64, cols: u64, bias: bool) -> Linear fails { LidError } {
+    let w = lid_mat(mut r, rows, cols)?
+    let b: Vec<f32> = if bias { lid_vec(mut r, rows)? } else { [] }
+    Linear { w: w, b: b, n_out: rows, n_in: cols }
+}
+
+priv fn lid_qkv(mut r: LidRd, d: u64, q_scale: f32) -> Linear fails { LidError } {
+    let q = lid_mat(mut r, d, d)?
+    let q_b = lid_vec(mut r, d)?
+    let k = lid_mat(mut r, d, d)?
+    let v = lid_mat(mut r, d, d)?
+    let v_b = lid_vec(mut r, d)?
+    let w: Vec<f32> = Vec.with_capacity(3 * d * d)
+    for x in q { w.push(x * q_scale) }
+    for x in k { w.push(x) }
+    for x in v { w.push(x) }
+    let b: Vec<f32> = Vec.filled(3 * d, 0.0f32)
+    for i in 0u64..d { b[i] = q_b[i] * q_scale }
+    for i in 0u64..d { b[2 * d + i] = v_b[i] }
+    Linear { w: w, b: b, n_out: 3 * d, n_in: d }
+}
+
+priv fn lid_gelu(x: f32) -> f32 {
+    0.5 * x * (1.0 + std.f32.erf(x * 0.70710678118))
+}
+
+priv fn lid_ln_row(mut x: Vec<f32>, off: u64, d: u64, w: [f32], b: [f32]) {
+    let mean: f32 = 0.0
+    for i in 0u64..d { mean += x[off + i] }
+    mean = mean / d.to_f32()
+    let var: f32 = 0.0
+    for i in 0u64..d {
+        let t = x[off + i] - mean
+        var += t * t
+    }
+    let inv = 1.0 / std.f32.sqrt(var / d.to_f32() + 0.00001)
+    for i in 0u64..d { x[off + i] = (x[off + i] - mean) * inv * w[i] + b[i] }
+}
+
+priv fn lid_softmax(mut x: Vec<f32>) {
+    let m: f32 = std.f32.NEG_INFINITY
+    for v in x { if v > m { m = v } }
+    let s: f32 = 0.0
+    for i in 0u64..x.len() {
+        x[i] = std.f32.exp(x[i] - m)
+        s += x[i]
+    }
+    for i in 0u64..x.len() { x[i] = x[i] / s }
+}
+
+priv fn lid_renamed(code: str) -> str {
+    if code == "ckb" { return "ku-Sorani" }
+    if code == "kmr" { return "ku-Kurmanji" }
+    code.clone()
+}
+
+priv fn lid_base(code: str) -> str {
+    for i in 0u64..code.len() {
+        let c = std.text.byte(code, i)
+        if c == 45 || c == 95 { return code[0..i].clone() }
+    }
+    code.clone()
+}
+
+priv fn lid_eq(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) }
+
+priv fn lid_allows(allowed: str, lang: str) -> bool {
+    lid_eq(allowed, lang) || lid_eq(lid_base(allowed), lang) || (lid_base(allowed).len() == allowed.len() && lid_eq(allowed, lid_base(lang)))
+}
+
+priv fn lid_index(langs: [str], code: str) -> Option<u64> {
+    for i in 0u64..langs.len() { if lid_eq(langs[i], code) { return .Some(i) } }
+    .None
+}
+
+priv fn lid_sisters(langs: [str], names: [Vec<str>]) -> Vec<Vec<u64>> {
+    let any = false
+    for n in names { if n.len() > 0 { any = true } }
+    if any {
+        let out: Vec<Vec<u64>> = []
+        for i in 0u64..names.len() {
+            let row: Vec<u64> = []
+            for c in names[i] {
+                if lid_index(langs, c) is .Some(j) && j != i { row.push(j) }
+            }
+            out.push(row)
+        }
+        return out
+    }
+    let groups: Vec<Vec<str>> = [
+        ["uk", "ru", "be"],
+        ["id", "ms"],
+        ["bs", "hr", "sr"],
+        ["cs", "sk"],
+        ["da", "no", "nb", "nn"],
+        ["hi", "ur", "mr"],
+        ["bg", "mk"],
+        ["zh", "yue"],
+        ["th", "lo"],
+    ]
+    let out: Vec<Vec<u64>> = []
+    for _i in 0u64..langs.len() { out.push([]) }
+    for g in groups {
+        let mem: Vec<u64> = []
+        for c in g { if lid_index(langs, c) is .Some(j) { mem.push(j) } }
+        for i in mem {
+            for j in mem { if j != i { out[i].push(j) } }
+        }
+    }
+    out
+}
+
+priv fn lid_hann() -> Vec<f32> {
+    let h: Vec<f32> = Vec.filled(LID_FFT, 0.0f32)
+    for n in 0u64..LID_FFT {
+        h[n] = (0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * n.to_f64() / LID_FFT.to_f64())).to_f32()
+    }
+    h
+}
+
+priv fn lid_pos(d: u64) -> Vec<f32> {
+    let half = d / 2
+    let inc = std.f64.ln(10000.0) / (half - 1).to_f64()
+    let p: Vec<f32> = Vec.filled(LID_POS * d, 0.0f32)
+    for t in 0u64..LID_POS {
+        for i in 0u64..half {
+            let a = t.to_f64() * std.f64.exp(-inc * i.to_f64())
+            p[t * d + i] = std.f64.sin(a).to_f32()
+            p[t * d + half + i] = std.f64.cos(a).to_f32()
+        }
+    }
+    p
+}
+
+pub fn Lid.load(bytes: [u8]) -> Lid fails { LidError } {
+    let r = LidRd { b: bytes.to_vec(), p: 0 }
+    lid_need(r, 4)?
+    if r.b[0] != 84 || r.b[1] != 76 || r.b[2] != 73 || r.b[3] != 68 { fail LidError { message: "not a tinylid v1 model file" } }
+    r.p = 4
+    if lid_u32(mut r)? != 1 { fail LidError { message: "not a tinylid v1 model file" } }
+    let n_mels = lid_u32(mut r)?
+    let d = lid_u32(mut r)?
+    let heads = lid_u32(mut r)?
+    let n_layers = lid_u32(mut r)?
+    let n_langs = lid_u32(mut r)?
+    if heads == 0 || d % heads != 0 || d % 2 != 0 || n_layers > 64 || n_mels < 1 || n_mels > 1024 || d > 8192 || n_langs > 4096 {
+        fail LidError { message: "tinylid: bad model header" }
+    }
+    let ffn: Vec<u64> = []
+    for _i in 0u64..n_layers {
+        let f = lid_u32(mut r)?
+        if f > 65536 { fail LidError { message: "tinylid: bad model header" } }
+        ffn.push(f)
+    }
+    let langs: Vec<str> = []
+    let sister_names: Vec<Vec<str>> = []
+    for _k in 0u64..n_langs {
+        let len = lid_u8(mut r)?
+        lid_need(r, len)?
+        let raw = std.text.from_utf8_slice(r.b[r.p..r.p + len]) catch { std.Malformed { .. } => fail LidError { message: "tinylid: bad language code" } }
+        r.p += len
+        let code = raw.clone()
+        let rest = ""
+        let cut = raw.len()
+        for i in 0u64..raw.len() {
+            if std.text.byte(raw, i) == 0 { cut = i; break }
+        }
+        if cut < raw.len() {
+            code = raw[0..cut].clone()
+            rest = raw[cut + 1..raw.len()].clone()
+        }
+        langs.push(lid_renamed(code))
+        let names: Vec<str> = []
+        if rest.len() > 0 {
+            for part in std.text.split(rest, ",") {
+                if part.len() > 0 { names.push(lid_renamed(part)) }
+            }
+        }
+        sister_names.push(names)
+    }
+    let mel = lid_f32s(mut r, n_mels * LID_BINS)?
+    let conv1 = lid_linear(mut r, d, n_mels * 3, true)?
+    let conv2 = lid_linear(mut r, d, d * 3, true)?
+    let q_scale = 1.0 / std.f32.sqrt((d / heads).to_f32())
+    let layers: Vec<LidLayer> = []
+    for f in ffn {
+        layers.push(LidLayer {
+            ln1w: lid_vec(mut r, d)?,
+            ln1b: lid_vec(mut r, d)?,
+            qkv: lid_qkv(mut r, d, q_scale)?,
+            o: lid_linear(mut r, d, d, true)?,
+            ln2w: lid_vec(mut r, d)?,
+            ln2b: lid_vec(mut r, d)?,
+            fc1: lid_linear(mut r, f, d, true)?,
+            fc2: lid_linear(mut r, d, f, true)?,
+        })
+    }
+    let ln_out_w = lid_vec(mut r, d)?
+    let ln_out_b = lid_vec(mut r, d)?
+    let pool = lid_mat(mut r, 1, d)?
+    let pool_b = lid_vec(mut r, 1)?[0]
+    let norm_w = lid_vec(mut r, d)?
+    let norm_b = lid_vec(mut r, d)?
+    let head = lid_linear(mut r, n_langs, d, true)?
+    if r.p != r.b.len() { fail LidError { message: "tinylid: trailing bytes in model file" } }
+    Lid {
+        n_mels: n_mels, d: d, heads: heads, langs: langs, sisters: lid_sisters(langs, sister_names),
+        mel: mel, hann: lid_hann(), pos: lid_pos(d), conv1: conv1, conv2: conv2, layers: layers,
+        ln_out_w: ln_out_w, ln_out_b: ln_out_b, pool: pool, pool_b: pool_b, norm_w: norm_w, norm_b: norm_b, head: head,
+    }
+}
+
+priv fn lid_reflect(audio: [f32], i: i64) -> f32 {
+    let last = audio.len().to_i64() - 1
+    let x = i
+    if x < 0 { x = -x }
+    if x > last { x = 2 * last - x }
+    if x < 0 { x = 0 }
+    if x > last { x = last }
+    audio[x.to_u64()]
+}
+
+priv fn Lid.power(m: Lid, win: [f32], mut out: Vec<f32>, off: u64) {
+    for k in 0u64..LID_BINS {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for n in 0u64..LID_FFT {
+            let ang = -2.0 * std.f64.PI * k.to_f64() * n.to_f64() / LID_FFT.to_f64()
+            let x = win[n].to_f64()
+            re += x * std.f64.cos(ang)
+            im += x * std.f64.sin(ang)
+        }
+        out[off + k] = (re * re + im * im).to_f32()
+    }
+}
+
+priv fn Lid.log_mel(m: Lid, audio: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let frames = audio.len() / LID_HOP
+    let power: Vec<f32> = Vec.filled(frames * LID_BINS, 0.0f32)
+    let ids: Vec<u64> = []
+    for t in 0u64..frames { ids.push(t) }
+    let parts = std.tasks.par_map(ids, |t| {
+        let win: Vec<f32> = Vec.filled(LID_FFT, 0.0f32)
+        let start = (t * LID_HOP).to_i64() - (LID_FFT / 2).to_i64()
+        for k in 0u64..LID_FFT { win[k] = lid_reflect(audio, start + k.to_i64()) * m.hann[k] }
+        let row: Vec<f32> = Vec.filled(LID_BINS, 0.0f32)
+        m.power(win, mut row, 0)
+        row
+    })
+    for t in 0u64..frames {
+        for k in 0u64..LID_BINS { power[t * LID_BINS + k] = parts[t][k] }
+    }
+    let mel: Vec<f32> = Vec.filled(frames * m.n_mels, 0.0f32)
+    for t in 0u64..frames {
+        for f in 0u64..m.n_mels {
+            let s: f32 = 0.0
+            for k in 0u64..LID_BINS { s += power[t * LID_BINS + k] * m.mel[f * LID_BINS + k] }
+            mel[t * m.n_mels + f] = s
+        }
+    }
+    let mx: f32 = std.f32.NEG_INFINITY
+    for i in 0u64..mel.len() {
+        let v = std.f32.max(mel[i], 0.0000000001)
+        mel[i] = std.f32.log10(v)
+        if mel[i] > mx { mx = mel[i] }
+    }
+    for i in 0u64..mel.len() { mel[i] = (std.f32.max(mel[i], mx - 8.0) + 4.0) / 4.0 }
+    mel
+}
+
+priv fn lid_im2col(x: [f32], frames: u64, ch: u64, out_frames: u64, stride: u64) -> Vec<f32> {
+    let col: Vec<f32> = Vec.filled(out_frames * ch * 3, 0.0f32)
+    for t in 0u64..out_frames {
+        for j in 0u64..3 {
+            let src = (t * stride + j).to_i64() - 1
+            if src < 0 || src.to_u64() >= frames { continue }
+            let s = src.to_u64()
+            for i in 0u64..ch { col[t * ch * 3 + i * 3 + j] = x[s * ch + i] }
+        }
+    }
+    col
+}
+
+priv fn Lid.layer(m: Lid, x: [f32], t: u64, rows: u64, l: LidLayer) -> Vec<f32> needs { std.tasks.Tasks } {
+    let d = m.d
+    let heads = m.heads
+    let dh = d / heads
+    let h = x.to_vec()
+    for i in 0u64..t { lid_ln_row(mut h, i * d, d, l.ln1w, l.ln1b) }
+    let qkv = l.qkv.rows(h, t)
+    let ctx: Vec<f32> = Vec.filled(rows * d, 0.0f32)
+    for hd in 0u64..heads {
+        let col0 = hd * dh
+        for i in 0u64..rows {
+            let scores: Vec<f32> = Vec.filled(t, 0.0f32)
+            for j in 0u64..t {
+                let s: f32 = 0.0
+                for c in 0u64..dh { s += qkv[i * 3 * d + col0 + c] * qkv[j * 3 * d + d + col0 + c] }
+                scores[j] = s
+            }
+            lid_softmax(mut scores)
+            for c in 0u64..dh {
+                let s: f32 = 0.0
+                for j in 0u64..t { s += scores[j] * qkv[j * 3 * d + 2 * d + col0 + c] }
+                ctx[i * d + col0 + c] = s
+            }
+        }
+    }
+    let y = x[0..rows * d].to_vec()
+    let o = l.o.rows(ctx, rows)
+    for i in 0u64..y.len() { y[i] = y[i] + o[i] }
+    let hh = y.view_of().to_vec()
+    for i in 0u64..rows { lid_ln_row(mut hh, i * d, d, l.ln2w, l.ln2b) }
+    let f = l.fc1.rows(hh, rows)
+    for i in 0u64..f.len() { f[i] = lid_gelu(f[i]) }
+    let o2 = l.fc2.rows(f, rows)
+    for i in 0u64..y.len() { y[i] = y[i] + o2[i] }
+    y
+}
+
+/// Language probabilities for mono 16 kHz audio. Fast mode pads to 20 ms frames.
+pub fn Lid.predict(m: Lid, audio: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n = std.num.min(audio.len(), LID_MAX)
+    let padded = std.num.max(((n + 2 * LID_HOP - 1) / (2 * LID_HOP)) * 2 * LID_HOP, 2 * LID_HOP)
+    let x: Vec<f32> = Vec.filled(padded, 0.0f32)
+    for i in 0u64..n { x[i] = audio[i] }
+    let mel = m.log_mel(x)
+    let frames = padded / LID_HOP
+    let valid = std.num.max(std.num.min(n / (2 * LID_HOP), padded / (2 * LID_HOP)), 1)
+    let d = m.d
+    let col = lid_im2col(mel, frames, m.n_mels, frames, 1)
+    let h = m.conv1.rows(col, frames)
+    for i in 0u64..h.len() { h[i] = lid_gelu(h[i]) }
+    let t = frames / 2
+    let col2 = lid_im2col(h, frames, d, t, 2)
+    let e = m.conv2.rows(col2, t)
+    for i in 0u64..e.len() { e[i] = lid_gelu(e[i]) + m.pos[i] }
+    for li in 0u64..m.layers.len() {
+        let rows = if li + 1 == m.layers.len() { valid } else { t }
+        e = m.layer(e, t, rows, m.layers[li])
+    }
+    for i in 0u64..valid { lid_ln_row(mut e, i * d, d, m.ln_out_w, m.ln_out_b) }
+    let score: Vec<f32> = []
+    for i in 0u64..valid {
+        let s = m.pool_b
+        for c in 0u64..d { s += e[i * d + c] * m.pool[c] }
+        score.push(s)
+    }
+    lid_softmax(mut score)
+    let pooled: Vec<f32> = Vec.filled(d, 0.0f32)
+    for i in 0u64..valid {
+        for c in 0u64..d { pooled[c] = pooled[c] + score[i] * e[i * d + c] }
+    }
+    lid_ln_row(mut pooled, 0, d, m.norm_w, m.norm_b)
+    let probs = m.head.rows(pooled, 1)
+    lid_softmax(mut probs)
+    probs
+}
+
+priv fn lid_restrict(m: Lid, probs: [f32], allowed: [str]) -> Vec<f32> {
+    let n = std.num.min(probs.len(), m.langs.len())
+    let ok: Vec<bool> = []
+    let any = false
+    for i in 0u64..n {
+        let hit = false
+        for a in allowed { if lid_allows(a, m.langs[i]) { hit = true } }
+        ok.push(hit)
+        if hit { any = true }
+    }
+    if !any { return probs.to_vec() }
+    let other: Option<u64> = .None
+    for i in 0u64..n { if m.langs[i] == "other" { other = .Some(i) } }
+    let out: Vec<f32> = Vec.filled(probs.len(), 0.0f32)
+    for i in 0u64..n {
+        if ok[i] || (other is .Some(o) && o == i) {
+            out[i] = out[i] + probs[i]
+            continue
+        }
+        let best: Option<u64> = .None
+        let bp: f32 = std.f32.NEG_INFINITY
+        if i < m.sisters.len() {
+            for j in m.sisters[i] {
+                if j < n && ok[j] && probs[j] > bp { bp = probs[j]; best = .Some(j) }
+            }
+        }
+        if best is .Some(j) { out[j] = out[j] + probs[i] }
+        else if other is .Some(o) { out[o] = out[o] + probs[i] }
+    }
+    let sum: f32 = 0.0
+    for v in out { sum += v }
+    if sum > 0.0 { for i in 0u64..out.len() { out[i] = out[i] / sum } }
+    out
+}
+
+/// Speech-only clip using Silero VAD ranges, then the likeliest allowed language.
+pub fn Lid.detect(m: Lid, vad: Vad, audio: [f32], allowed: [str]) -> (str, f32) needs { std.tasks.Tasks } {
+    let speech = lid_speech(vad, audio)
+    if speech.len() == 0 { return ("", 0.0) }
+    let probs = lid_restrict(m, m.predict(speech), allowed)
+    let best: u64 = 0
+    let bp: f32 = std.f32.NEG_INFINITY
+    let found = false
+    for i in 0u64..std.num.min(probs.len(), m.langs.len()) {
+        let hit = allowed.len() == 0 && m.langs[i] != "other" && m.langs[i] != "nospeech"
+        if allowed.len() > 0 {
+            for a in allowed { if lid_allows(a, m.langs[i]) { hit = true } }
+        }
+        if hit && probs[i] > bp { bp = probs[i]; best = i; found = true }
+    }
+    if !found { return ("", 0.0) }
+    let lang = m.langs[best].clone()
+    let code = lang.clone()
+    for a in allowed {
+        if lid_allows(a, lang) {
+            if a.len() >= lang.len() { code = a.clone() }
+            break
+        }
+    }
+    (code, bp)
+}
+
+priv fn lid_speech(vad: Vad, audio: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let probs = vad.probs(audio)
+    let chunk: u64 = 512
+    let ranges: Vec<u64> = []
+    let start: Option<u64> = .None
+    let quiet: Option<u64> = .None
+    let end: u64 = 0
+    for i in 0u64..probs.len() {
+        let at = i * chunk
+        let p = probs[i]
+        end = at + chunk
+        if start is .None {
+            if p > 0.5 { start = .Some(at); quiet = .None }
+        } else if p > 0.35 {
+            quiet = .None
+        } else {
+            if quiet is .None { quiet = .Some(at) }
+            let .Some(s) = start else { continue }
+            let .Some(q) = quiet else { continue }
+            if at + chunk - q >= 1600 {
+                if q - s >= 4000 { ranges.push(s); ranges.push(q) }
+                start = .None
+                quiet = .None
+            }
+        }
+    }
+    if start is .Some(s) {
+        let e = if quiet is .Some(q) { q } else { end }
+        if e - s >= 4000 { ranges.push(s); ranges.push(e) }
+    }
+    let merged: Vec<u64> = []
+    let i: u64 = 0
+    while i < ranges.len() {
+        let s0 = if ranges[i] > 3200 { ranges[i] - 3200 } else { 0 }
+        let e0 = std.num.min(audio.len(), ranges[i + 1] + 3200)
+        if merged.len() >= 2 && s0 <= merged[merged.len() - 1] {
+            merged[merged.len() - 1] = std.num.max(merged[merged.len() - 1], e0)
+        } else {
+            merged.push(s0)
+            merged.push(e0)
+        }
+        i += 2
+    }
+    let out: Vec<f32> = []
+    let k: u64 = 0
+    while k < merged.len() {
+        for j in merged[k]..merged[k + 1] { out.push(audio[j]) }
+        k += 2
+    }
+    out
+}
+
+pub fn Lid.top(m: Lid, probs: [f32], n: u64) -> Vec<str> {
+    let used: Vec<bool> = Vec.filled(m.langs.len(), false)
+    let out: Vec<str> = []
+    for _k in 0u64..n {
+        let best: u64 = 0
+        let bp: f32 = std.f32.NEG_INFINITY
+        let hit = false
+        for i in 0u64..std.num.min(probs.len(), m.langs.len()) {
+            if !used[i] && probs[i] > bp { bp = probs[i]; best = i; hit = true }
+        }
+        if !hit { break }
+        used[best] = true
+        out.push("${m.langs[best]} $bp")
+    }
+    out
+}

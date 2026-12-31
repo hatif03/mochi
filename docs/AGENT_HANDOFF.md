@@ -55,7 +55,9 @@ cd engine
 blood check
 blood build --release -o mochi-engine
 .\mochi-engine.exe transcribe ..\models\en-ru-uk.tzf ..\fixtures\en.wav --lang en --cpu --time
+.\mochi-engine.exe lid ..\models\tinylid.bin ..\fixtures\en.wav --vad ..\models\silero_vad.onnx
 cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- models
+cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- lid fixtures/en.wav models
 node .agents/skills/generate-avatar/scripts/validate.mjs --strict assets/avatar/mochi.json
 python .agents/skills/tinyasr/scripts/fetch_models.py --pack en-ru-uk --out models
 python tools/pack_census.py
@@ -75,7 +77,9 @@ python tools/pack_census.py
 
 Windows CPU file transcribe matches TinyASR on `en`, `ru`, `hi`, `hi-Deva`, `ur`, `zh-Hans`, `ja`, `ja-Hira`, and `ja-Kana` (METRICS L17–L22, L30–L32). `--lang` selects the pack row. Packs with `joiner.duration_linear` use TDT greedy/beam. Language writing rules (`ends`, `full_stop`, `units=char`) are applied. Zapformer (`arch=1`) packs load through `engine/zapformer.blood`; Japanese uses decoder conv2 and `lang_size=0`. Zapformer currently runs on the CPU encoder only.
 
-Still open: tinylid/tinypar in Blood, language setup/download, dictation shell, rewrite. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
+Blood tinylid (`engine/lid.blood`) matches TinyASR top-1 on `en`, `hi`, `ja`, `ru`, and `zh-Hans`, including restrict-to-installed codes (METRICS L38–L43). Auto language uses VAD speech and the installed candidate list.
+
+Still open: tinypar in Blood, language setup/download, dictation shell, rewrite. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
 
 ## Do not claim yet
 

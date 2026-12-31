@@ -713,12 +713,41 @@ priv fn run_transcribe(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, 
     }
 }
 
+/// lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi,ja]: language ID on 16 kHz mono WAV.
+priv fn cmd_lid(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, LidError, WavError, VadError } {
+    let vadp = ""
+    let allow = ""
+    let k: u64 = 3
+    while k < a.len() {
+        if a[k] == "--vad" && k + 1 < a.len() { vadp = a[k + 1].clone(); k += 2; continue }
+        if a[k] == "--allow" && k + 1 < a.len() { allow = a[k + 1].clone(); k += 2; continue }
+        std.sys.Stdio.eprintln("unknown option ${a[k]}")
+        return 2
+    }
+    let m = Lid.load(std.sys.Fs.read(a[1])?)?
+    let x = read_wav(std.sys.Fs.read(a[2])?)?
+    let allowed: Vec<str> = []
+    if allow.len() > 0 { for p in std.text.split(allow, ",") { if p.trim().len() > 0 { allowed.push(p.trim().clone()) } } }
+    if vadp.len() > 0 {
+        let vad = Vad.load(std.sys.Fs.read(vadp)?)?
+        let (code, p) = m.detect(vad, x, allowed)
+        std.sys.Stdio.write_out("$code $p\n")?
+        return 0
+    }
+    let probs = m.predict(x)
+    let lines = m.top(probs, 5)
+    let out = ""
+    for l in lines { out.push(l); out.push("\n") }
+    std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    0
+}
+
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
+    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi]\n      language ID; --vad keeps speech only; --allow restricts to installed codes\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
     2
 }
 
-pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadError } {
+pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadError, LidError } {
     provide { std.sys.Host } {
         provide { GpuSys } {
             let a = std.os.args()
@@ -729,6 +758,7 @@ pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadEr
                 "check2" => cmd_check2(a)?
                 "transcribe" => provide { std.tasks.PoolTasks } { run_transcribe(a) }
                 "live" => provide { std.tasks.PoolTasks } { run_live(a) }
+                "lid" => provide { std.tasks.PoolTasks } { cmd_lid(a)? }
                 "fbcheck" => provide { std.tasks.PoolTasks } { cmd_fbcheck(a)? }
                 "headcheck" => provide { std.tasks.PoolTasks } { cmd_headcheck(a)? }
                 "beambench" => cmd_beambench(a)?
