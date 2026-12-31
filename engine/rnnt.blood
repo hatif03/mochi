@@ -1,0 +1,724 @@
+/// TinyASR RNN-T prediction network and joiner: grouped causal conv, optional decoder conv2, optional LSTM,
+/// optional lang_dec, per-language joiner rows, greedy and beam search.
+namespace ta
+
+/// y = W x + b, W row-major [n_out][n_in].
+pub struct Linear { pub w: Vec<f32>, pub b: Vec<f32>, pub n_out: u64, pub n_in: u64 }
+
+pub fn Linear.from(move w: Tensor, move b: Tensor) -> Linear {
+    let n_out = w.dims[0]
+    let n_in = w.data.len() / n_out
+    Linear { w: w.data, b: b.data, n_out: n_out, n_in: n_in }
+}
+
+pub fn Linear.from_wb(move w: Vec<f32>, move b: Vec<f32>, n_out: u64, n_in: u64) -> Linear {
+    Linear { w: w, b: b, n_out: n_out, n_in: n_in }
+}
+
+pub fn Linear.apply(l: Linear, x: [f32]) -> Vec<f32> {
+    let y: Vec<f32> = Vec.with_capacity(l.n_out)
+    for o in 0u64..l.n_out {
+        let a: f32 = if l.b.len() > 0 { l.b[o] } else { 0.0 }
+        let base = o * l.n_in
+        for i in 0u64..l.n_in { a += l.w[base + i] * x[i] }
+        y.push(a)
+    }
+    y
+}
+
+pub struct DecConv2 {
+    pub k2: u64
+    pub dw_w: Vec<f32>
+    pub dw_b: Vec<f32>
+    pub lin_in: Linear
+    pub lin_out: Linear
+    pub gate: f32
+}
+
+pub struct Lstm {
+    pub ih: Linear
+    pub hh: Linear
+    pub proj: Linear
+    pub gate: f32
+    pub hidden: u64
+}
+
+pub struct Decoding {
+    pub ctx: Vec<u64>
+    pub out: Vec<f32>
+    pub h: Vec<f32>
+    pub c: Vec<f32>
+    pub skip: u64
+    pub run: u64
+}
+
+pub struct Rnnt {
+    pub d: u64
+    pub context: u64
+    pub vocab: u64
+    pub emb: Vec<f32>
+    pub conv: Vec<f32>
+    pub enc_proj: Linear
+    pub dec_proj: Linear
+    pub out: Linear
+    pub ids: Vec<u64>
+    pub lang_ids: Vec<Vec<u64>>
+    pub lang: u64
+    pub out_q: Vec<u8>
+    pub out_s: Vec<f32>
+    pub dp_q: Vec<u8>
+    pub dp_s: Vec<f32>
+    pub lstm: Option<Lstm>
+    pub lang_dec: Vec<f32>
+    pub n_langs: u64
+    pub conv2: Option<DecConv2>
+    pub k1: u64
+    pub dur: Option<Linear>
+}
+
+priv fn chars_of(s: str) -> Vec<u32> {
+    let o: Vec<u32> = []
+    for c in s.chars() { let u: u32 = c; o.push(u) }
+    o
+}
+
+priv fn piece_owns(p: str, theirs: [u32]) -> bool {
+    for c in p.chars() {
+        for t in theirs { if c == t { return true } }
+    }
+    false
+}
+
+priv fn lang_id_list(shared: u64, size: u64, k: u64, first_all: bool, langs: [LangInfo], pieces: [str]) -> Vec<u64> {
+    let mine = chars_of(langs[k].own)
+    let theirs: Vec<u32> = []
+    for i in 0u64..langs.len() {
+        for c in chars_of(langs[i].own) {
+            let keep = false
+            for m in mine { if m == c { keep = true } }
+            if !keep { theirs.push(c) }
+        }
+    }
+    let first = if first_all || k == 0 { shared + size } else { shared }
+    let ids: Vec<u64> = []
+    for i in 0u64..first { ids.push(i) }
+    if k != 0 {
+        for i in shared + k * size..shared + (k + 1) * size { ids.push(i) }
+    }
+    if theirs.len() == 0 { return ids }
+    let kept: Vec<u64> = []
+    for id in ids {
+        let p = if id < pieces.len() { pieces[id] } else { "" }
+        if !piece_owns(p, theirs) { kept.push(id) }
+    }
+    kept
+}
+
+pub fn Rnnt.load(mut t: Tzf) -> Rnnt fails { TzfError } {
+    let langs = file_langs(t)?
+    let pieces = t.pieces.clone()
+    let emb = t.take("decoder.embedding.weight")?
+    let conv = t.take("decoder.conv.weight")?
+    let d = emb.dims[1]
+    let vocab = emb.dims[0]
+    let context = t.setting("context", conv.dims[2].to_i64()).to_u64()
+    let shared = t.setting("shared", 0).to_u64()
+    let size = t.setting("lang_size", 0).to_u64()
+    let n_langs = t.setting("n_langs", langs.len().to_i64()).to_u64()
+    let first_all = t.setting("first_block_all", 1) != 0
+    let conv2_k = t.setting("dec_conv2_k", 0).to_u64()
+    let k1 = if conv2_k > 1 { context + 1 - conv2_k } else { context }
+    let lang_ids: Vec<Vec<u64>> = []
+    for k in 0u64..n_langs { lang_ids.push(lang_id_list(shared, size, k, first_all, langs, pieces)) }
+    let ow = t.take("joiner.output_linear.weight")?
+    let dpw = t.take("joiner.decoder_proj.weight")?
+    let dq = dpw.codes.clone()
+    let dsc = dpw.scales.clone()
+    let oq = ow.codes.clone()
+    let os = ow.scales.clone()
+    let dur: Option<Linear> = if t.has("joiner.duration_linear.weight") {
+        .Some(Linear.from(t.take("joiner.duration_linear.weight")?, t.take("joiner.duration_linear.bias")?))
+    } else { .None }
+    let lstm: Option<Lstm> = .None
+    if t.has("decoder.lstm.weight_ih_l0") {
+        let b2 = t.take("decoder.lstm.bias_hh_l0")?
+        let hidden = b2.data.len() / 4
+        let b1 = t.take("decoder.lstm.bias_ih_l0")?
+        let ihw = t.take("decoder.lstm.weight_ih_l0")?
+        let bias: Vec<f32> = []
+        for i in 0u64..b1.data.len() { bias.push(b1.data[i] + b2.data[i]) }
+        let ih = Linear.from_wb(ihw.data, bias, 4 * hidden, d)
+        let hh_w = t.take("decoder.lstm.weight_hh_l0")?
+        let hh = Linear.from_wb(hh_w.data, [], 4 * hidden, hidden)
+        let proj_w = t.take("decoder.lstm_proj.weight")?
+        let proj = Linear.from_wb(proj_w.data, [], d, hidden)
+        let g = t.take("decoder.lstm_gate_m.g")?
+        lstm = .Some(Lstm { ih: ih, hh: hh, proj: proj, gate: g.data[0], hidden: hidden })
+    }
+    let lang_dec: Vec<f32> = if t.has("lang_dec.weight") { t.take("lang_dec.weight")?.data } else { [] }
+    let conv2: Option<DecConv2> = .None
+    if conv2_k > 1 {
+        conv2 = .Some(DecConv2 {
+            k2: conv2_k,
+            dw_w: t.take("decoder.conv2_dw.weight")?.data,
+            dw_b: t.take("decoder.conv2_dw.bias")?.data,
+            lin_in: Linear.from(t.take("decoder.conv2_in.weight")?, t.take("decoder.conv2_in.bias")?),
+            lin_out: Linear.from_wb(move t.take("decoder.conv2_out.weight")?.data, [], d, d / 2),
+            gate: t.take("decoder.conv2_gate.g")?.data[0],
+        })
+    }
+    Rnnt {
+        d: d,
+        context: context,
+        vocab: vocab,
+        emb: emb.data,
+        conv: conv.data,
+        enc_proj: Linear.from(t.take("joiner.encoder_proj.weight")?, t.take("joiner.encoder_proj.bias")?),
+        dec_proj: Linear.from(dpw, t.take("joiner.decoder_proj.bias")?),
+        dp_q: dq,
+        dp_s: dsc,
+        out: Linear.from(ow, t.take("joiner.output_linear.bias")?),
+        out_q: oq,
+        out_s: os,
+        ids: lang_ids[0].clone(),
+        lang_ids: lang_ids,
+        lang: 0,
+        lstm: lstm,
+        lang_dec: lang_dec,
+        n_langs: n_langs,
+        conv2: conv2,
+        k1: k1,
+        dur: dur,
+    }
+}
+
+pub fn Rnnt.set_lang(mut r: Rnnt, k: u64) {
+    let i = if k < r.n_langs { k } else { 0 }
+    r.lang = i
+    r.ids = r.lang_ids[i].clone()
+}
+
+priv fn grouped_conv(r: Rnnt, rows: [f32], k: u64) -> Vec<f32> {
+    let d = r.d
+    let y: Vec<f32> = Vec.with_capacity(d)
+    for o in 0u64..d {
+        let g = o / 4
+        let a: f32 = 0.0
+        for i in 0u64..4 {
+            for t in 0u64..k {
+                a += r.conv[(o * 4 + i) * k + t] * rows[t * d + g * 4 + i]
+            }
+        }
+        y.push(std.f32.max(a, 0.0))
+    }
+    y
+}
+
+priv fn ctx_rows(r: Rnnt, ctx: [u64]) -> Vec<f32> {
+    let d = r.d
+    let c = r.context
+    let first = ctx.len() - c
+    let rows: Vec<f32> = Vec.with_capacity(c * d)
+    for k in 0u64..c {
+        let tok = ctx[first + k]
+        for i in 0u64..d { rows.push(r.emb[tok * d + i]) }
+    }
+    rows
+}
+
+/// Prediction network output (d values) for the last `context` tokens of `ctx`.
+pub fn Rnnt.decoder_y(r: Rnnt, ctx: [u64]) -> Vec<f32> {
+    let d = r.d
+    if r.conv2 is .Some(c2) {
+        let rows = ctx_rows(r, ctx)
+        let h1: Vec<f32> = []
+        for t in 0u64..c2.k2 {
+            let slice = rows[t * d..(t + r.k1) * d]
+            let y = grouped_conv(r, slice, r.k1)
+            for v in y { h1.push(v) }
+        }
+        let dw: Vec<f32> = Vec.with_capacity(d)
+        for o in 0u64..d {
+            let a: f32 = c2.dw_b[o]
+            for t in 0u64..c2.k2 { a += c2.dw_w[o * c2.k2 + t] * h1[t * d + o] }
+            dw.push(a)
+        }
+        let vg = c2.lin_in.apply(dw)
+        let half = d / 2
+        let mid: Vec<f32> = Vec.with_capacity(half)
+        for j in 0u64..half {
+            let g = vg[half + j]
+            mid.push(vg[j] * (g * ta_sigmoid(g)))
+        }
+        let res = c2.lin_out.apply(mid)
+        let y: Vec<f32> = Vec.with_capacity(d)
+        for o in 0u64..d { y.push(h1[(c2.k2 - 1) * d + o] + c2.gate * res[o]) }
+        return y
+    }
+    grouped_conv(r, ctx_rows(r, ctx), r.context)
+}
+
+priv fn lstm_step(l: Lstm, x: [f32], mut h: Vec<f32>, mut c: Vec<f32>) {
+    let n = l.hidden
+    let g = l.ih.apply(x)
+    let r = l.hh.apply(h)
+    for i in 0u64..g.len() { g[i] = g[i] + r[i] }
+    for j in 0u64..n {
+        let ii = ta_sigmoid(g[j])
+        let f = ta_sigmoid(g[n + j])
+        let gg = ta_tanh(g[2 * n + j])
+        let o = ta_sigmoid(g[3 * n + j])
+        c[j] = f * c[j] + ii * gg
+        h[j] = o * ta_tanh(c[j])
+    }
+}
+
+pub fn Rnnt.start(r: Rnnt) -> Decoding {
+    let ctx: Vec<u64> = Vec.filled(r.context, 0u64)
+    let h: Vec<f32> = []
+    let c: Vec<f32> = []
+    if r.lstm is .Some(l) {
+        h = Vec.filled(l.hidden, 0.0f32)
+        c = Vec.filled(l.hidden, 0.0f32)
+        let x: Vec<f32> = []
+        for i in 0u64..r.d { x.push(r.emb[i]) }
+        lstm_step(l, x, mut h, mut c)
+    }
+    let y = r.decoder_y(ctx)
+    if r.lstm is .Some(l) {
+        let p = l.proj.apply(h)
+        for i in 0u64..y.len() { y[i] = y[i] + l.gate * p[i] }
+    }
+    if r.lang_dec.len() >= (r.lang + 1) * r.d {
+        for i in 0u64..r.d { y[i] = y[i] + r.lang_dec[r.lang * r.d + i] }
+    }
+    Decoding { ctx: ctx, out: r.dec_proj.apply(y), h: h, c: c, skip: 0, run: 0 }
+}
+
+pub fn Rnnt.advance(r: Rnnt, move dec: Decoding, id: u64) -> Decoding {
+    dec.ctx.push(id)
+    let y = r.decoder_y(dec.ctx)
+    if r.lstm is .Some(l) {
+        let x: Vec<f32> = []
+        for i in 0u64..r.d { x.push(r.emb[id * r.d + i]) }
+        lstm_step(l, x, mut dec.h, mut dec.c)
+        let p = l.proj.apply(dec.h)
+        for i in 0u64..y.len() { y[i] = y[i] + l.gate * p[i] }
+    }
+    if r.lang_dec.len() >= (r.lang + 1) * r.d {
+        for i in 0u64..r.d { y[i] = y[i] + r.lang_dec[r.lang * r.d + i] }
+    }
+    dec.out = r.dec_proj.apply(y)
+    dec
+}
+
+priv fn joint(ep: [f32], dp: [f32]) -> Vec<f32> {
+    let h: Vec<f32> = Vec.with_capacity(ep.len())
+    for j in 0u64..ep.len() { h.push(ta_tanh(ep[j] + dp[j])) }
+    h
+}
+
+/// Joiner logits over `ids` for one projected encoder frame `ep` and projected decoder output `dp`.
+pub fn Rnnt.logits(r: Rnnt, ep: [f32], dp: [f32]) -> Vec<f32> {
+    let h = joint(ep, dp)
+    let jd = h.len()
+    let z: Vec<f32> = Vec.with_capacity(r.ids.len())
+    for id in r.ids {
+        let a: f32 = r.out.b[id]
+        let base = id * jd
+        for j in 0u64..jd { a += r.out.w[base + j] * h[j] }
+        z.push(a)
+    }
+    z
+}
+
+priv fn argmax_from(v: [f32], from: u64) -> u64 {
+    let best = from
+    for j in (from + 1)..v.len() { if v[j] > v[best] { best = j } }
+    best
+}
+
+priv fn clone_dec(d: Decoding) -> Decoding {
+    Decoding { ctx: d.ctx.clone(), out: d.out.clone(), h: d.h.clone(), c: d.c.clone(), skip: d.skip, run: d.run }
+}
+
+priv fn log_sum_exp(z: [f32], m: f32) -> f32 {
+    let s: f32 = 0.0
+    for v in z { s += ta_exp(v - m) }
+    m + std.f32.ln(s)
+}
+
+/// Greedy RNN-T over `t` encoder frames of `enc` (row-major [t][enc_dim]), up to 3 tokens per frame.
+pub fn Rnnt.greedy(r: Rnnt, enc: [f32], t: u64) -> Vec<u64> {
+    let tf = r.greedy_t(enc, t)
+    let toks: Vec<u64> = []
+    for k in 0u64..tf.len() / 2 { toks.push(tf[2 * k]) }
+    toks
+}
+
+/// TDT greedy: after a token or blank the frame pointer moves by the predicted duration.
+priv fn Rnnt.greedy_tdt(r: Rnnt, enc: [f32], t: u64) -> Vec<u64> {
+    if t == 0 { return [] }
+    let .Some(dur) = r.dur else { return [] }
+    let ed = enc.len() / t
+    let dec = r.start()
+    let toks: Vec<u64> = []
+    let i = dec.skip
+    while i < t {
+        let ep = r.enc_proj.apply(enc[i * ed..(i + 1) * ed])
+        let h = joint(ep, dec.out)
+        let z = r.logits(ep, dec.out)
+        let dl = dur.apply(h)
+        let best = argmax_from(z, 0)
+        let id = r.ids[best]
+        let d: u64 = 1
+        if id == 0 {
+            d = argmax_from(dl, 1)
+            dec.run = 0
+        } else {
+            d = argmax_from(dl, 0)
+            toks.push(id)
+            toks.push(i)
+            dec = r.advance(move dec, id)
+            dec.run = if d == 0 { dec.run + 1 } else { 0 }
+            if dec.run >= 5 {
+                d = 1
+                dec.run = 0
+            }
+        }
+        i += d
+    }
+    dec.skip = i - t
+    toks
+}
+
+/// Greedy tokens with frames: (id, frame) pairs, flat.
+pub fn Rnnt.greedy_t(r: Rnnt, enc: [f32], t: u64) -> Vec<u64> {
+    if t == 0 { return [] }
+    if r.dur is .Some(_) { return r.greedy_tdt(enc, t) }
+    let ed = enc.len() / t
+    let dec = r.start()
+    let toks: Vec<u64> = []
+    for i in 0u64..t {
+        let ep = r.enc_proj.apply(enc[i * ed..(i + 1) * ed])
+        for _s in 0u64..3 {
+            let z = r.logits(ep, dec.out)
+            let best: u64 = 0
+            for j in 1u64..z.len() { if z[j] > z[best] { best = j } }
+            let id = r.ids[best]
+            if id == 0 { break }
+            toks.push(id)
+            toks.push(i)
+            dec = r.advance(move dec, id)
+        }
+    }
+    toks
+}
+
+priv struct Hyp {
+    logp: f32
+    toks: Vec<u64>
+    dec: Decoding
+    pending: bool
+}
+
+priv fn clone_hyp(h: Hyp) -> Hyp {
+    Hyp { logp: h.logp, toks: h.toks.clone(), dec: clone_dec(h.dec), pending: h.pending }
+}
+
+priv fn same_toks(a: [u64], b: [u64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn same_ids(a: [u64], b: [u64]) -> bool {
+    if a.len() != b.len() { return false }
+    let k: u64 = 0
+    while k < a.len() {
+        if a[k] != b[k] { return false }
+        k += 2
+    }
+    true
+}
+
+priv fn merge_hyp(move list: Vec<Hyp>, move hy: Hyp) -> Vec<Hyp> {
+    let hit: u64 = list.len()
+    let o: u64 = 0
+    while o < list.len() {
+        if same_ids(list[o].toks, hy.toks) {
+            hit = o
+            break
+        }
+        o += 1
+    }
+    if hit < list.len() {
+        let a = list[hit].logp
+        let b = hy.logp
+        let hi = if a > b { a } else { b }
+        let lo = if a > b { b } else { a }
+        list[hit].logp = hi + std.f32.ln(1.0 + ta_exp(lo - hi))
+        return list
+    }
+    list.push(move hy)
+    list
+}
+
+priv fn log_soft(z: [f32]) -> Vec<f32> {
+    let m: f32 = z[0]
+    for v in z { if v > m { m = v } }
+    let lse = log_sum_exp(z, m)
+    let o: Vec<f32> = Vec.with_capacity(z.len())
+    for v in z { o.push(v - lse) }
+    o
+}
+
+/// TDT beam search over tokens and durations. Returns (id, frame) pairs of the best hypothesis.
+priv fn Rnnt.beam_tdt(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
+    if t == 0 { return [] }
+    let .Some(dur) = r.dur else { return [] }
+    let bsz = if beam < 1 { 1 } else { beam }
+    let ed = enc.len() / t
+    let buckets: Vec<Vec<Hyp>> = []
+    for _i in 0u64..t { buckets.push([]) }
+    buckets[0] = [Hyp { logp: 0.0, toks: [], dec: r.start(), pending: false }]
+    let done: Vec<Hyp> = []
+    for i in 0u64..t {
+        let cur = buckets[i].clone()
+        buckets[i] = []
+        for _round in 0u64..6 {
+            if cur.len() == 0 { break }
+            let keep = if bsz < cur.len() { bsz } else { cur.len() }
+            for j in 0u64..keep {
+                let best = j
+                for m in (j + 1)..cur.len() {
+                    if cur[m].logp > cur[best].logp { best = m }
+                }
+                let tmp = clone_hyp(cur[j])
+                cur[j] = clone_hyp(cur[best])
+                cur[best] = tmp
+            }
+            let kept: Vec<Hyp> = []
+            for j in 0u64..keep { kept.push(clone_hyp(cur[j])) }
+            cur = kept
+            for hi in 0u64..cur.len() {
+                if cur[hi].pending {
+                    let last = cur[hi].toks[cur[hi].toks.len() - 2]
+                    let dec = clone_dec(cur[hi].dec)
+                    cur[hi].dec = r.advance(move dec, last)
+                    cur[hi].pending = false
+                }
+            }
+            let stay: Vec<Hyp> = []
+            let ep = r.enc_proj.apply(enc[i * ed..(i + 1) * ed])
+            for hi in 0u64..cur.len() {
+                let z = r.logits(ep, cur[hi].dec.out)
+                let h = joint(ep, cur[hi].dec.out)
+                let dl = dur.apply(h)
+                let lt = log_soft(z)
+                let ld = log_soft(dl)
+                let kk = if bsz < lt.len() { bsz } else { lt.len() }
+                let top_v: Vec<f32> = []
+                let top_k: Vec<u64> = []
+                for idx in 0u64..lt.len() {
+                    let biased = lt[idx]
+                    if top_v.len() < kk || biased > top_v[top_v.len() - 1] {
+                        let ns: Vec<f32> = []
+                        let nk: Vec<u64> = []
+                        let placed = false
+                        for p in 0u64..top_v.len() {
+                            if !placed && biased > top_v[p] {
+                                ns.push(biased)
+                                nk.push(idx)
+                                placed = true
+                            }
+                            ns.push(top_v[p])
+                            nk.push(top_k[p])
+                        }
+                        if !placed {
+                            ns.push(biased)
+                            nk.push(idx)
+                        }
+                        if ns.len() > kk {
+                            let _ = ns.pop() catch { _ => 0.0 }
+                            let _ = nk.pop() catch { _ => 0u64 }
+                        }
+                        top_v = ns
+                        top_k = nk
+                    }
+                }
+                let cand_s: Vec<f32> = []
+                let cand_k: Vec<u64> = []
+                let cand_d: Vec<u64> = []
+                for p in 0u64..top_k.len() {
+                    let k = top_k[p]
+                    for d in 0u64..ld.len() {
+                        if r.ids[k] == 0 && d == 0 { continue }
+                        let score = cur[hi].logp + top_v[p] + ld[d]
+                        if cand_s.len() < bsz || score > cand_s[cand_s.len() - 1] {
+                            let ns: Vec<f32> = []
+                            let nk: Vec<u64> = []
+                            let nd: Vec<u64> = []
+                            let placed = false
+                            for q in 0u64..cand_s.len() {
+                                if !placed && score > cand_s[q] {
+                                    ns.push(score)
+                                    nk.push(k)
+                                    nd.push(d)
+                                    placed = true
+                                }
+                                ns.push(cand_s[q])
+                                nk.push(cand_k[q])
+                                nd.push(cand_d[q])
+                            }
+                            if !placed {
+                                ns.push(score)
+                                nk.push(k)
+                                nd.push(d)
+                            }
+                            if ns.len() > bsz {
+                                let _ = ns.pop() catch { _ => 0.0 }
+                                let _ = nk.pop() catch { _ => 0u64 }
+                                let _ = nd.pop() catch { _ => 0u64 }
+                            }
+                            cand_s = ns
+                            cand_k = nk
+                            cand_d = nd
+                        }
+                    }
+                }
+                for q in 0u64..cand_s.len() {
+                    let id = r.ids[cand_k[q]]
+                    let d = cand_d[q]
+                    let hy = Hyp { logp: cand_s[q], toks: cur[hi].toks.clone(), dec: clone_dec(cur[hi].dec), pending: false }
+                    if id != 0 {
+                        hy.toks.push(id)
+                        hy.toks.push(i)
+                        hy.pending = true
+                    }
+                    if d == 0 { stay = merge_hyp(move stay, move hy) }
+                    else if i + d >= t { done = merge_hyp(move done, move hy) }
+                    else {
+                        let bucket = buckets[i + d].clone()
+                        buckets[i + d] = merge_hyp(move bucket, move hy)
+                    }
+                }
+            }
+            cur = stay
+        }
+        for hi in 0u64..cur.len() {
+            let hy = clone_hyp(cur[hi])
+            if hy.pending {
+                let last = hy.toks[hy.toks.len() - 2]
+                let dec = clone_dec(hy.dec)
+                hy.dec = r.advance(move dec, last)
+                hy.pending = false
+            }
+            if i + 1 >= t { done = merge_hyp(move done, move hy) }
+            else {
+                let bucket = buckets[i + 1].clone()
+                buckets[i + 1] = merge_hyp(move bucket, move hy)
+            }
+        }
+    }
+    if done.len() == 0 { return [] }
+    let best: u64 = 0
+    for o in 1u64..done.len() { if done[o].logp >= done[best].logp { best = o } }
+    done[best].toks.clone()
+}
+
+/// Beam search (width `beam`) over encoder frames. Returns (id, frame) pairs of the best hypothesis.
+pub fn Rnnt.beam_t(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
+    if t == 0 { return [] }
+    if r.dur is .Some(_) { return r.beam_tdt(enc, t, beam) }
+    let bsz = if beam < 1 { 1 } else { beam }
+    let ed = enc.len() / t
+    let hyps: Vec<Hyp> = [Hyp { logp: 0.0, toks: [], dec: r.start(), pending: false }]
+    for i in 0u64..t {
+        let ep = r.enc_proj.apply(enc[i * ed..(i + 1) * ed])
+        let cand_s: Vec<f32> = []
+        let cand_h: Vec<u64> = []
+        let cand_k: Vec<u64> = []
+        let cand_lp: Vec<f32> = []
+        for hi in 0u64..hyps.len() {
+            let z = r.logits(ep, hyps[hi].dec.out)
+            let m: f32 = z[0]
+            for v in z { if v > m { m = v } }
+            let lse = log_sum_exp(z, m)
+            for k in 0u64..z.len() {
+                let score = hyps[hi].logp + z[k] - lse
+                if cand_s.len() < bsz || score > cand_s[cand_s.len() - 1] {
+                    let ns: Vec<f32> = []
+                    let nh: Vec<u64> = []
+                    let nk: Vec<u64> = []
+                    let nl: Vec<f32> = []
+                    let placed = false
+                    for p in 0u64..cand_s.len() {
+                        if !placed && score > cand_s[p] {
+                            ns.push(score)
+                            nh.push(hi)
+                            nk.push(k)
+                            nl.push(z[k] - lse)
+                            placed = true
+                        }
+                        ns.push(cand_s[p])
+                        nh.push(cand_h[p])
+                        nk.push(cand_k[p])
+                        nl.push(cand_lp[p])
+                    }
+                    if !placed {
+                        ns.push(score)
+                        nh.push(hi)
+                        nk.push(k)
+                        nl.push(z[k] - lse)
+                    }
+                    if ns.len() > bsz {
+                        let _ = ns.pop() catch { _ => 0.0 }
+                        let _ = nh.pop() catch { _ => 0u64 }
+                        let _ = nk.pop() catch { _ => 0u64 }
+                        let _ = nl.pop() catch { _ => 0.0 }
+                    }
+                    cand_s = ns
+                    cand_h = nh
+                    cand_k = nk
+                    cand_lp = nl
+                }
+            }
+        }
+        let next: Vec<Hyp> = []
+        for q in 0u64..cand_s.len() {
+            let id = r.ids[cand_k[q]]
+            let src = hyps[cand_h[q]]
+            let hy = Hyp { logp: cand_s[q], toks: src.toks.clone(), dec: clone_dec(src.dec), pending: false }
+            if id != 0 {
+                hy.toks.push(id)
+                hy.toks.push(i)
+                hy.dec = r.advance(move hy.dec, id)
+            }
+            let found = false
+            for o in 0u64..next.len() {
+                if same_toks(next[o].toks, hy.toks) {
+                    let a = next[o].logp
+                    let b = hy.logp
+                    let hi = if a > b { a } else { b }
+                    let lo = if a > b { b } else { a }
+                    next[o].logp = hi + std.f32.ln(1.0 + ta_exp(lo - hi))
+                    found = true
+                    break
+                }
+            }
+            if !found { next.push(hy) }
+        }
+        hyps = next
+    }
+    let best: u64 = 0
+    for o in 1u64..hyps.len() { if hyps[o].logp >= hyps[best].logp { best = o } }
+    hyps[best].toks.clone()
+}
+
+pub fn Rnnt.beam(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
+    let tf = r.beam_t(enc, t, beam)
+    let toks: Vec<u64> = []
+    for k in 0u64..tf.len() / 2 { toks.push(tf[2 * k]) }
+    toks
+}

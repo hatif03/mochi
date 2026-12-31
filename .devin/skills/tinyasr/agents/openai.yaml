@@ -1,0 +1,3 @@
+interface:
+  display_name: "tinyasr"
+  short_description: "On-device speech-to-text in 75 languages"

@@ -1,0 +1,9 @@
+/mochi-engine
+/mochi-engine.exe
+/target/
+/.blood/
+*.tzf
+*.tzf.gz
+*.wav
+*.pcm
+.DS_Store

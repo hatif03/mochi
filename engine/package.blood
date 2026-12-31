@@ -1,0 +1,25 @@
+Package {
+    name: "mochi-engine"
+    version: "0.1.0"
+    entry: "ta.main"
+    ffi: Ffi {
+        symbols: ["tb_*"]
+        macos: Link {
+            c_sources: ["metal_bridge.m"]
+            include_dirs: ["."]
+            c_flags: ["-fobjc-arc", "-O2", "-Wall"]
+            frameworks: ["Metal", "Foundation", "AVFoundation"]
+        }
+        linux: Link {
+            c_sources: ["metal_stub.c"]
+            include_dirs: ["."]
+            c_flags: ["-O2"]
+        }
+        windows: Link {
+            c_sources: ["win_bridge.c"]
+            include_dirs: ["."]
+            c_flags: ["-O2"]
+            libs: ["ole32", "winmm"]
+        }
+    }
+}

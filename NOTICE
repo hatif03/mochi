@@ -1,0 +1,24 @@
+Mochi
+Copyright 2027 Mochi contributors
+
+This product includes software developed for Mochi.
+
+Speech models and the original TinyASR engine:
+  TinyASR by dkaraush, Apache-2.0
+  https://github.com/dkaraush/tinyasr
+  Models trained mainly on YODAS v3 (CC BY 3.0)
+
+Starting Blood speech port, referenced and adapted:
+  tinyasr.blood by Mahimai Raja, Apache-2.0
+  https://github.com/mahimairaja/tinyasr.blood
+
+Silence detection:
+  Silero VAD, MIT
+  https://github.com/snakers4/silero-vad
+
+Metal bridge lineage:
+  adapted in the starting Blood port from whisper.blood / llama.blood by Hemant, MIT
+
+Avatar definition format:
+  Open Bot Avatar, MIT
+  https://github.com/DominikScholz/open-bot-avatar

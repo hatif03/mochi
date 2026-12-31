@@ -1,0 +1,141 @@
+# Metrics ledger
+
+Every performance, size, accuracy, or memory claim about Mochi must land here first. Label the source. Do not mix published upstream numbers with measurements from this laptop.
+
+How to add a row: date, machine, command, metric, value, source. If a number is a target, say `target`. If it was not measured, say `unmeasured`.
+
+## This machine
+
+| Field | Value |
+| --- | --- |
+| Date | 2027-01-01 |
+| Host | HP Laptop 14s-dy5xxx |
+| OS | Windows 10.0.26300 |
+| CPU | 12th Gen Intel Core i5-1235U, 10 cores, 12 threads, 2P+8E |
+| SIMD | AVX, AVX2, AVX-VNNI, FMA, SSE4.2. No AVX-512 |
+| GPU | Intel Iris Xe Graphics, driver 32.0.101.5542 |
+| RAM | 16,835,264,512 bytes (~15.7 GiB usable / 16 GB class) |
+| Blood | 0.0.28 (#905363dd) |
+| Clang | 23.1.7, x86_64-pc-windows-msvc |
+
+## Local measurements (this laptop)
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L1 | `tinyasr.blood` `blood check` | ok | `blood check` in `tinyasr.blood/` |
+| L2 | `tinyasr.blood` Windows link | fail | `blood build --release`; undefined `tb_device_open`, `tb_mic_start`, and other `tb_*` symbols |
+| L3 | Smoke langs, English pack | `en, ru, uk` | `tinyasr-smoke models` |
+| L4 | Smoke langs, Hindi pack | `hi, hi-Deva, mr, mr-Deva, ur` | same |
+| L5 | Silence transcript, `en` and `hi` | empty string | 1 s of zeros at 16 kHz |
+| L6 | Smoke wall clock, warm | 757.4 ms, 768.7 ms | two packs loaded, two silence passes, tinylid |
+| L7 | Smoke wall clock, first run after cargo | 1300.1 ms | same process |
+| L8 | Smoke peak working set | 154.7 MiB (162,226,176 bytes) | sampled every 5 ms; both packs live in one process |
+| L9 | `en-ru-uk.tzf` on disk | 38,257,705 bytes | local file |
+| L10 | `hi-mr-ur.tzf` on disk | 42,916,681 bytes | local file |
+| L11 | `silero_vad.onnx` | 2,204,103 bytes | local file |
+| L12 | `tinylid.bin` | 4,443,098 bytes | local file |
+| L13 | `tinypar.tpar` | 809,036 bytes | local file |
+| L14 | Avatar strict validation | pass, clearance 17.1 | `validate.mjs --strict assets/avatar/mochi.json` |
+| L15 | `engine/` Windows `blood check` | ok | `blood check` in `engine/` |
+| L16 | `mochi-engine` Windows release build | ok | `blood build --release -o mochi-engine` |
+| L17 | Blood CPU beam-4 vs TinyASR oracle, `en` | match | `transcribe en-ru-uk.tzf fixtures/en.wav --lang en --cpu --beam 4` |
+| L18 | Blood CPU beam-4 vs TinyASR oracle, `ru` | match | same pack, `--lang ru` |
+| L19 | Blood CPU beam-4 vs TinyASR oracle, `hi` | match | `hi-mr-ur.tzf`, `--lang hi` |
+| L20 | Blood CPU beam-4 vs TinyASR oracle, `hi-Deva` | match | `--lang hi-Deva` |
+| L21 | Blood CPU beam-4 vs TinyASR oracle, `ur` | match | `--lang ur` |
+| L22 | Blood CPU beam-4 vs TinyASR oracle, `zh-Hans` | match | `zh.tzf`, `--lang zh-Hans` |
+| L23 | Blood CPU wall, `en` 5.352 s audio | 5.332 s total; load 0.641 s; encoder 3.121 s; decoder 1.565 s | `--cpu --beam 4 --time`; first process after build |
+| L24 | Blood CPU wall, `ru` 5.568 s audio | 7.573 s total; load 0.766 s; encoder 4.220 s; decoder 2.583 s | same |
+| L25 | Blood CPU wall, `hi` 6.984 s audio | 5.709 s total; load 0.627 s; encoder 3.093 s; decoder 1.983 s | same |
+| L26 | Blood CPU wall, `hi-Deva` 6.984 s audio | 6.837 s total; load 0.561 s; encoder 3.493 s; decoder 2.780 s | same |
+| L27 | Blood CPU wall, `ur` 4.128 s audio | 5.045 s total; load 0.590 s; encoder 2.433 s; decoder 2.019 s | same |
+| L28 | Blood CPU wall, `zh-Hans` 4.368 s audio | 5.814 s total; load 0.763 s; encoder 2.722 s; decoder 2.325 s | same |
+| L29 | `zh.tzf` on disk | local file present | gitignored pack |
+
+Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency, idle RAM of a Mochi process, WER, Metal decoder on Apple Silicon.
+
+## Published upstream: tinyasr.blood
+
+Source: `tinyasr.blood/README.md`. Machine: M4 MacBook, 16 GB. Audio: 608 s English recording. Model load included.
+
+| ID | Metric | Value |
+| --- | --- | --- |
+| B1 | 10 min speech, cut at silences, tinyasr.blood | about 3 s (demo 3.2 s) |
+| B2 | Same clip, TinyASR Rust 4 threads | 3.9 s |
+| B3 | Cut every 20 s, tinyasr.blood | about 1.5 s |
+| B4 | Cut every 20 s, TinyASR Rust | 2.3 s |
+| B5 | Word counts, silence cuts | 1,797 vs 1,797; 2 commas differ |
+| B6 | Live word counts | 1,790 vs 1,790; 3 punctuation marks differ |
+| B7 | 20 s cuts | 1,749 vs 1,749; 4 words differ |
+| B8 | GPU start cost | about 0.2 s; short clips can be faster on TinyASR CPU |
+| B9 | Supported OS in that README | Apple Silicon macOS 15+. Intel Mac, Linux, Windows unsupported |
+
+Reference TinyASR commit used by the port: `c2e03f2` (`tinyasr.blood/reference/README.md`).
+
+Python Transformers port in `tinyasr.blood/python/README.md`: 103/103 transcripts identical to Blood f32; WER/CER 10.03% / 5.13% on that 103-clip set; encoder max diff 3e-6 on a 60 s clip.
+
+## Published upstream: TinyASR
+
+Source: https://github.com/dkaraush/tinyasr README and https://dkaraush.github.io/tinyasr/benchmark.html
+
+| ID | Metric | Value |
+| --- | --- | --- |
+| T1 | Languages | 75 languages and script variants |
+| T2 | Pack download | ~30–38 MiB gzipped; local uncompressed English pack 38.3 MB, Hindi pack 42.9 MB |
+| T3 | RAM | around 120 MiB |
+| T4 | File-pass audio RAM | ~2–3 MiB even for long files |
+| T5 | Speed, Fold7 | ~48× realtime (README); benchmark table also lists 38.7× |
+| T6 | Speed, Apple Silicon | ~155× realtime on M5 Pro, 4 threads (README); benchmark macOS row 120× |
+| T7 | Speed, WASM | ~65× single-thread M5 Pro; ~90×+ with 4 threads in Chrome |
+| T8 | Benchmark average | 12.3 over 209 tests |
+| T9 | English FLEURS WER | 7.77 |
+| T10 | Hindi FLEURS WER | 10.37 |
+| T11 | tinylid | 78 languages, ~4 MiB, 4-bit Whisper-tiny encoder |
+| T12 | tinypar | ~700 KB; paragraph split for text longer than 300 chars |
+| T13 | SIMD | ARM i8mm/dotprod/NEON; x86 AVX-512 VNNI, AVX-VNNI, AVX2, AVX; WASM SIMD128 |
+
+When README and benchmark page disagree (Fold7 48× vs 38.7×, Mac 155× vs 120×), cite both and the chip.
+
+## Published competitor context (directional)
+
+These are not Mochi measurements.
+
+| ID | Metric | Value | Source |
+| --- | --- | --- | --- |
+| C1 | Wispr Flow Windows dictation | 8 GB RAM recommended, ~200 MB free | Flow help center |
+| C2 | Wispr Flow Mac | 8 GB RAM recommended, ~500 MB free | same |
+| C3 | Flow idle RAM in rival Mac benches | ~837 MB to ~1.7 GB | teardown notes, rival-published |
+| C4 | Flow languages | 100+ dictation languages; 23 auto-detected | Flow help center |
+| C5 | Handy | MIT, local Whisper/Parakeet, Mac/Windows/Linux, no default rewrite | Handy README |
+| C6 | VoiceInk | macOS, local STT + optional LLM enhance, GPL-3.0 | VoiceInk README |
+| C7 | OpenWhispr | Electron, whisper.cpp / Parakeet, local or cloud, rewrite/transforms | OpenWhispr docs |
+| C8 | Local clone latency budget | ~1–2 s release-to-text with local STT + small LLM | local-flow research, 2026-07-14 |
+
+## Targets for Mochi (not yet measured)
+
+| ID | Target | Why |
+| --- | --- | --- |
+| G1 | Windows Mochi engine binary links and runs `--cpu` | L16; L2 remains the historical upstream snapshot result |
+| G2 | Blood CPU transcript matches TinyASR Rust on the same WAV | L17–L22 match on the six fixtures |
+| G3 | Idle RAM of Mochi tray process under 200 MiB with one pack loaded | beat Flow's Electron footprint; TinyASR itself is ~120 MiB |
+| G4 | Release-to-paste under 1.5 s for a 10 s utterance on this i5-1235U, rewrite rules only | local-clone budget |
+| G5 | Apple Silicon keeps the Metal path and stays within 10% of published tinyasr.blood times on the same clip | do not regress the fast Mac path |
+| G6 | Setup can install and select every pack in [LANGUAGES.md](LANGUAGES.md) | product requirement |
+| G7 | Blood engine uses language index from the selected code | `--lang` selects the pack row; L17–L22 |
+
+## Blood advantage: what can be claimed today
+
+Claim only with a ledger ID.
+
+- On Apple Silicon, published tinyasr.blood Metal is faster than TinyASR Rust 4-thread on the 608 s clip (B1 vs B2, B3 vs B4). That is an upstream Blood+Metal result, not a Windows result.
+- TinyASR's small RAM and pack size (T2, T3, L8–L13) are the resource story versus Flow's hundreds of MB to >1 GB idle RAM (C3).
+- Blood gives one language for UI and engine, native `ui` on Windows and macOS, and a CPU encoder that can be checked against Metal (`--cpu`, `check`).
+
+Do not claim Blood is faster on this Windows laptop until G1 and a timed comparison exist.
+
+## Changelog of this ledger
+
+| Date | Change |
+| --- | --- |
+| 2027-01-01 | Ledger created. Local L1–L14 recorded. Upstream B/T/C copied with sources. Targets G1–G7 set. |
+| 2027-01-01 | L15–L29: Windows engine build, six-fixture CPU transcript match, and first Blood CPU wall times. |

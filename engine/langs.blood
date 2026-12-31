@@ -1,0 +1,120 @@
+/// Pack language table, one_lang mapping, and per-language writing rules from TinyASR.
+namespace ta
+
+pub struct LangInfo {
+    pub code: str
+    pub full_stop: str
+    pub quotes: str
+    pub own: str
+    pub units: str
+    pub ends: str
+    pub trim: str
+}
+
+pub fn LangInfo.of(code: str) -> LangInfo {
+    LangInfo { code: code.clone(), full_stop: ".", quotes: "", own: "", units: "word", ends: "", trim: "" }
+}
+
+priv fn ascii_lower(c: u32) -> u32 {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+priv fn same_code(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        let x = ascii_lower(std.text.byte(a, i).to_u32())
+        let y = ascii_lower(std.text.byte(b, i).to_u32())
+        let sep = (x == 45 || x == 95) && (y == 45 || y == 95)
+        if x != y && !sep { return false }
+    }
+    true
+}
+
+priv fn base_of(code: str) -> str {
+    let i: u64 = 0
+    while i < code.len() {
+        let c = std.text.byte(code, i)
+        if c == 45 || c == 95 { return code[0..i].clone() }
+        i += 1
+    }
+    code.clone()
+}
+
+/// Index of one language code in `codes`. Empty, a list, or an unknown code fails.
+pub fn one_lang(codes: [str], lang: str) -> u64 fails { TzfError } {
+    let t = lang.trim()
+    if t.len() == 0 { fail TzfError { message: "no language given" } }
+    if t.contains(",") || t.contains(";") || t.contains(" ") || t.contains("|") || t.contains("+") {
+        fail TzfError { message: "several languages given; pass exactly one code" }
+    }
+    for i in 0u64..codes.len() { if same_code(codes[i], t) { return i } }
+    for i in 0u64..codes.len() { if same_code(base_of(codes[i]), t) { return i } }
+    let listed = std.text.join(codes.to_vec(), ", ")
+    fail TzfError { message: "this model does not have the language given: $listed" }
+}
+
+priv fn text_of(t: Tzf, k: str) -> str { t.text.lookup(k) ?? "" }
+
+priv fn lang_first_char(s: str) -> str {
+    for c in s.chars() {
+        let o = ""
+        std.text.push_char(mut o, c)
+        return o
+    }
+    ""
+}
+
+/// Languages of a TZF3+ file, or the TZF2 fallback codes.
+pub fn file_langs(t: Tzf) -> Vec<LangInfo> fails { TzfError } {
+    let n = t.setting("n_langs", 1).to_u64()
+    let out: Vec<LangInfo> = []
+    if t.text.len() == 0 {
+        let codes: Vec<str> = ["en"]
+        if n >= 1 { out.push(LangInfo.of("en")) }
+        let _ = codes
+        return out
+    }
+    for k in 0u64..n {
+        let code = text_of(t, "lang.$k")
+        if code.len() == 0 { fail TzfError { message: "model file: missing lang.$k" } }
+        let l = LangInfo.of(code)
+        let fs = text_of(t, "lang.$k.full_stop")
+        if fs.len() > 0 { l.full_stop = lang_first_char(fs) }
+        l.quotes = text_of(t, "lang.$k.quotes")
+        l.own = text_of(t, "lang.$k.own")
+        if t.setting("lang.$k.syllables", 0) != 0 { l.units = "khmer" }
+        let u = text_of(t, "lang.$k.units")
+        if u.len() > 0 { l.units = u }
+        l.ends = text_of(t, "lang.$k.ends")
+        l.trim = text_of(t, "lang.$k.trim")
+        if code == "uk" && l.own.len() == 0 { l.own = "ґҐ" }
+        if code == "km" {
+            if l.full_stop == "." { l.full_stop = "។" }
+            if l.quotes.len() == 0 { l.quotes = "“”" }
+            l.units = "khmer"
+        }
+        out.push(l)
+    }
+    out
+}
+
+pub fn lang_codes(langs: [LangInfo]) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in langs { out.push(l.code.clone()) }
+    out
+}
+
+pub fn vad_pair(t: Tzf) -> (f32, f32) {
+    let on_s = t.text.lookup("vad_on")
+    let off_s = t.text.lookup("vad_off")
+    let has_on = on_s.is_some()
+    let on: f32 = if has_on { (std.num.parse_f64(on_s.unwrap_or("0.5")) catch { _ => 0.5 }).to_f32() } else { 0.5 }
+    let off: f32 = if off_s.is_some() {
+        (std.num.parse_f64(off_s.unwrap_or("0.35")) catch { _ => 0.35 }).to_f32()
+    } else if has_on { on * 0.7 } else { 0.35 }
+    (on, off)
+}
+
+pub fn is_zap(t: Tzf) -> bool {
+    (t.text.lookup("arch") ?? "") == "zapformer" || t.setting("arch", 0) == 1
+}
