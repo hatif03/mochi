@@ -29,10 +29,31 @@ Models, history and settings live in `~/Library/Application Support/Mochi/models
 
 The Mac build is built and smoke-tested on GitHub's Mac runners; it has not been run on a physical Mac by the maintainers yet. Reports are welcome in [issues](https://github.com/hatif03/mochi/issues).
 
+## Linux (x86-64)
+
+Needs a 64-bit Intel or AMD processor with AVX2, glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 or newer), PulseAudio or PipeWire, and Vulkan (Mesa provides it).
+
+1. Download **mochi-linux-x64.tar.gz** (from the next release, or the `mochi-linux-x64` artifact of the `ci (linux)` job), unpack it, and run `sh mochi-linux-x64/install.sh`. It installs for your user: the app in `~/.local/share/mochi`, the `mochi` command in `~/.local/bin`, and an app menu entry. No root.
+2. Allow the talk key and paste, once, then log out and back in:
+
+   ```sh
+   sudo usermod -aG input "$USER"
+   echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-mochi-uinput.rules
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+
+   Linux has no shared way for an app to see a held key under Wayland, so Mochi reads the keyboard devices in `/dev/input` (read-only) and pastes with a virtual keyboard through `/dev/uinput`. Both need the `input` group. **Being in that group lets any program you run read every key you press**, not just Mochi, so do this only on a computer where you trust what you run. Mochi acts on its talk key, Space, Esc, Z and X, and stores no keystrokes.
+3. Install the clipboard tool for your session: `wl-clipboard` on Wayland, `xclip` on X11 (for example `sudo apt install wl-clipboard xclip`).
+4. Open Mochi and follow the setup. Hold **Right Ctrl** in any app, talk, let go. Ctrl + Super and Caps Lock are in Settings; on GNOME, releasing Super can open Activities, and Caps Lock is switched back after each use.
+
+Models, history and settings live in `~/.local/share/mochi/models`. There is no tray icon: right-click the bar to open the window; Settings has Quit. To remove Mochi, delete `~/.local/share/mochi`, `~/.local/bin/mochi`, `~/.local/share/applications/mochi.desktop` and, if you turned on start at login, `~/.config/autostart/mochi.desktop`.
+
+Known gaps: terminals paste with Ctrl + Shift + V, so Mochi's Ctrl + V does not paste there; the paste key is sent by key position, so Dvorak and Colemak layouts get another letter; the AI key is kept in a file only your account can read (mode 0600), not a keyring; and on GNOME the desktop, not Mochi, places the bar. The Linux build is built and tested in CI and in WSL2 with fixtures; it has not been used on a physical Linux desktop by the maintainers yet. Reports are welcome in [issues](https://github.com/hatif03/mochi/issues).
+
 ## After install
 
 - **Languages:** add packs from the Languages page; one language is the default at a time.
 - **Dictionary:** words to keep spelled your way, and "when I say this, write that" replacements.
 - **Settings:** talk key preset, "paste exactly what I said" (skips the cleanup), how long to keep history (off, 1, 7 or 30 days, forever), the Mochi bar, the start and stop tone, start at sign-in.
 
-Audio stays on the computer. The only downloads are the packs you pick, from Hugging Face `TelegramMessenger/TinyASR`.
+Audio stays on the computer. The only downloads are the packs you pick, from Hugging Face `TelegramMessenger/TinyASR`. If you turn on AI formatting, the text of each dictation (never the audio) also goes to the model server you chose.

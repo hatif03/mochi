@@ -127,7 +127,11 @@ pub fn autostart_upgrade() needs { HostIo } {
 }
 
 pub fn hook_start() -> () needs { HostIo } fails { HostError } {
-    if HostIo.ms_hook_start() != 0 { fail HostError { message: "cannot install the hold-to-talk hook" } }
+    if HostIo.ms_hook_start() == 0 { return }
+    if std.os.linux() {
+        fail HostError { message: "Mochi cannot read the keyboard, so the talk key will not work. Add yourself to the input group (sudo usermod -aG input $$USER), log out and back in, then open Mochi again." }
+    }
+    fail HostError { message: "cannot install the hold-to-talk hook" }
 }
 
 pub fn hook_stop() needs { HostIo } { let _ = HostIo.ms_hook_stop() }

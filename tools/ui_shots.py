@@ -17,9 +17,13 @@ def shoot(app, models, out, page):
     work = os.path.join(out, "_" + page)
     os.makedirs(work, exist_ok=True)
     env = dict(os.environ, MOCHI_UI_TEST="1", MOCHI_MODELS=models, MOCHI_SHOT=work, MOCHI_PAGE=page, MOCHI_SHOT_TALL="1")
+    err = ""
     try:
-        subprocess.run([app, "--headless-render", os.path.join(work, "frame.png"), "--frames", "100000"],
-                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+        # No --frames: on macOS it counts polls that do not wait, so even 100000 of them end the
+        # run in about a second, before the shot. The app quits by itself once the shot is saved.
+        r = subprocess.run([app, "--headless-render", os.path.join(work, "frame.png")],
+                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=90)
+        err = f"exit {r.returncode}: " + r.stderr.decode("utf-8", "replace").strip()[-600:]
     except subprocess.TimeoutExpired:
         print(f"{page}: timed out")
     ok = True
@@ -32,7 +36,7 @@ def shoot(app, models, out, page):
     for f in os.listdir(work):
         os.remove(os.path.join(work, f))
     os.rmdir(work)
-    print(f"{page}: {'ok' if ok else 'missing'}")
+    print(f"{page}: {'ok' if ok else 'missing'}" + ("" if ok else f" ({err})"), flush=True)
     return ok
 
 

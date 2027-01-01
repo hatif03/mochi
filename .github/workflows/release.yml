@@ -98,9 +98,33 @@ jobs:
           name: mochi-macos-arm64
           path: dist/Mochi-macos-arm64.dmg
 
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Clang 20, wgpu-native v29, Blood 0.0.28
+        run: sudo sh scripts/linux-deps.sh
+      - name: Build and pack
+        run: |
+          sh scripts/linux-build.sh
+          sh scripts/package-linux.sh
+      - name: Smoke test the package
+        run: |
+          mkdir -p /tmp/home && tar -xzf dist/mochi-linux-x64.tar.gz -C /tmp
+          HOME=/tmp/home sh /tmp/mochi-linux-x64/install.sh
+          out=$(HOME=/tmp/home /tmp/home/.local/bin/mochi status)
+          echo "$out"
+          echo "$out" | grep -q "langs:"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mochi-linux-x64
+          path: dist/mochi-linux-x64.tar.gz
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -114,7 +138,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum Mochi-Setup-x64.exe mochi-windows-x64.zip Mochi-macos-arm64.dmg > SHA256SUMS.txt
+          sha256sum Mochi-Setup-x64.exe mochi-windows-x64.zip Mochi-macos-arm64.dmg mochi-linux-x64.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
@@ -122,6 +146,7 @@ jobs:
             dist/Mochi-Setup-x64.exe
             dist/mochi-windows-x64.zip
             dist/Mochi-macos-arm64.dmg
+            dist/mochi-linux-x64.tar.gz
             dist/SHA256SUMS.txt
           generate_release_notes: true
       # Signed build provenance: `gh attestation verify FILE --repo hatif03/mochi` proves a download was
@@ -132,3 +157,4 @@ jobs:
             dist/Mochi-Setup-x64.exe
             dist/mochi-windows-x64.zip
             dist/Mochi-macos-arm64.dmg
+            dist/mochi-linux-x64.tar.gz

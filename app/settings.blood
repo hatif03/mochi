@@ -35,8 +35,9 @@ pub struct SetupDoc {
     pub ai_key_hint: str = ""
 }
 
-/// Wispr Flow's default talk key: Caps Lock on Windows, fn on a Mac.
-pub fn default_preset(windows: bool) -> u64 { if windows { 2 } else { 1 } }
+/// The default talk key: Wispr Flow's on Windows (Caps Lock) and a Mac (fn); Right Ctrl on Linux,
+/// where Caps Lock and Super also do other things.
+pub fn default_preset(os: std.os.Os) -> u64 { if os is .Windows { 2 } else { 1 } }
 
 pub fn setup_path(dir: str) -> str { std.path.join(dir, "mochi-setup.json") }
 
