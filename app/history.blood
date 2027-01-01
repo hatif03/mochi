@@ -1,0 +1,191 @@
+/// Dictation history and the numbers behind the home screen: words, time saved, speed, latency.
+/// Everything stays in the models folder on this machine.
+namespace mochi
+
+/// Average typing speed: 52 WPM (Dhakal et al., CHI 2018, 136M keystrokes from 168,000 people).
+pub const TYPING_WPM: u64 = 52
+
+/// Wispr Flow's free plan: 2,000 words a week on Mac and Windows (checked January 2027).
+pub const FLOW_FREE_WORDS_WEEK: u64 = 2000
+
+/// Wispr Flow Pro billed yearly, in US dollars a month (checked January 2027; $15 billed monthly).
+pub const FLOW_PRO_USD_MONTH: u64 = 12
+
+/// Newest entries kept in the history file. Totals live in the stats file and never shrink.
+pub const HISTORY_KEEP: u64 = 1000
+
+@derive(std.Json)
+pub struct HistoryItem {
+    /// Unix time in milliseconds.
+    pub ts: i64 = 0
+    pub app: str = ""
+    pub lang: str = ""
+    pub raw: str = ""
+    pub text: str = ""
+    pub words: u64 = 0
+    pub audio_ms: u64 = 0
+    /// Engine time for this clip (VAD + encoder + decoder), from the serve reply.
+    pub engine_ms: u64 = 0
+    pub vad_ms: u64 = 0
+    pub enc_ms: u64 = 0
+    pub dec_ms: u64 = 0
+    /// Key release to paste sent, measured in the app.
+    pub e2e_ms: u64 = 0
+    pub device: str = ""
+}
+
+@derive(std.Json)
+pub struct HistoryDoc {
+    pub items: Vec<HistoryItem> = []
+}
+
+@derive(std.Json, Copy)
+pub struct StatsDoc {
+    pub sessions: u64 = 0
+    pub words: u64 = 0
+    pub audio_ms: u64 = 0
+    pub saved_ms: u64 = 0
+    pub first_ts: i64 = 0
+}
+
+pub fn history_path(dir: str) -> str { std.path.join(dir, "mochi-history.json") }
+
+pub fn stats_path(dir: str) -> str { std.path.join(dir, "mochi-stats.json") }
+
+pub fn load_history(dir: str) -> HistoryDoc needs { std.sys.Fs } {
+    let path = history_path(dir)
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return HistoryDoc {}
+        std.Malformed { .. } => return HistoryDoc {}
+    }
+    std.json.decode<HistoryDoc>(text) catch { std.json.Bad { .. } => HistoryDoc {} }
+}
+
+pub fn load_stats(dir: str) -> StatsDoc needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(stats_path(dir)) catch {
+        std.sys.IoError { .. } => return StatsDoc {}
+        std.Malformed { .. } => return StatsDoc {}
+    }
+    std.json.decode<StatsDoc>(text) catch { std.json.Bad { .. } => StatsDoc {} }
+}
+
+/// Time typing these words would take at 52 WPM, minus the time spent speaking and waiting.
+pub fn saved_ms(words: u64, audio_ms: u64, wait_ms: u64) -> u64 {
+    let typing = words * 60000 / TYPING_WPM
+    let spent = audio_ms + wait_ms
+    if typing > spent { typing - spent } else { 0 }
+}
+
+pub fn count_words(text: str) -> u64 {
+    let n: u64 = 0
+    let inside = false
+    for c in text.chars() {
+        let u: u32 = c
+        let space = u == 32u32 || u == 10u32 || u == 9u32 || u == 13u32 || u == 12288u32
+        if space { inside = false } else if !inside { inside = true; n += 1 }
+    }
+    n
+}
+
+/// Record one dictation: newest first in the history file, added to the running totals.
+/// Returns the path it could not write, or "".
+pub fn record_dictation(dir: str, mut hist: HistoryDoc, mut stats: StatsDoc, item: HistoryItem, keep: bool) -> str needs { std.sys.Fs } {
+    stats.sessions += 1
+    stats.words += item.words
+    stats.audio_ms += item.audio_ms
+    stats.saved_ms += saved_ms(item.words, item.audio_ms, item.e2e_ms)
+    if stats.first_ts == 0 { stats.first_ts = item.ts }
+    std.sys.Fs.write_atomic(stats_path(dir), std.bytes.of_str(std.json.encode(stats)).view_of()) catch { std.sys.IoError { path: p, .. } => return p }
+    if !keep { return "" }
+    let items: Vec<HistoryItem> = [item.clone()]
+    for i in 0u64..hist.items.len() {
+        if items.len() >= HISTORY_KEEP { break }
+        items.push(hist.items[i].clone())
+    }
+    hist.items = move items
+    std.sys.Fs.write_atomic(history_path(dir), std.bytes.of_str(std.json.encode(hist)).view_of()) catch { std.sys.IoError { path: p, .. } => return p }
+    ""
+}
+
+pub fn clear_history(dir: str, mut hist: HistoryDoc) -> str needs { std.sys.Fs } {
+    hist.items.clear()
+    std.sys.Fs.write_atomic(history_path(dir), std.bytes.of_str(std.json.encode(hist)).view_of()) catch { std.sys.IoError { path: p, .. } => return p }
+    ""
+}
+
+/// Words in entries from the last seven days.
+pub fn words_this_week(hist: HistoryDoc, now_ms: i64) -> u64 {
+    let since = now_ms - 7 * 24 * 3600 * 1000
+    let n: u64 = 0
+    for it in hist.items {
+        if it.ts >= since { n += it.words }
+    }
+    n
+}
+
+/// Median release-to-paste time over the newest `k` entries that measured it, or 0.
+pub fn median_e2e(hist: HistoryDoc, k: u64) -> u64 {
+    let xs: Vec<u64> = []
+    for it in hist.items {
+        if xs.len() >= k { break }
+        if it.e2e_ms > 0 { xs.push(it.e2e_ms) }
+    }
+    if xs.len() == 0 { return 0 }
+    xs.sort()
+    xs[xs.len() / 2]
+}
+
+/// Speaking speed over all recorded audio, in words a minute, or 0.
+pub fn speaking_wpm(stats: StatsDoc) -> u64 {
+    if stats.audio_ms < 1000 { return 0 }
+    stats.words * 60000 / stats.audio_ms
+}
+
+/// "2 h 5 min", "12 min", "40 s".
+pub fn human_duration(ms: u64) -> str {
+    let s = ms / 1000
+    if s < 60 { return "$s s" }
+    let m = s / 60
+    if m < 60 { return "$m min" }
+    "${m / 60} h ${m % 60} min"
+}
+
+/// "1,234".
+pub fn with_commas(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    let len = digits.len()
+    for i in 0u64..len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+test "time saved counts typing at 52 wpm minus speaking and waiting" {
+    // 52 words take one minute to type; said in 20 s with a 1 s wait saves 39 s.
+    assert saved_ms(52, 20000, 1000) == 39000
+    assert saved_ms(1, 5000, 0) == 0
+}
+
+test "word count splits on whitespace" {
+    assert count_words("hello  world\nagain") == 3
+    assert count_words("") == 0
+    assert count_words("  one ") == 1
+}
+
+test "weekly words and median latency" {
+    let h = HistoryDoc {}
+    h.items.push(HistoryItem { ts: 10000000000, words: 30, e2e_ms: 900 })
+    h.items.push(HistoryItem { ts: 9900000000, words: 20, e2e_ms: 700 })
+    h.items.push(HistoryItem { ts: 1, words: 500, e2e_ms: 1100 })
+    assert words_this_week(h, 10000000000) == 50
+    assert median_e2e(h, 20) == 900
+}
+
+test "human numbers" {
+    assert with_commas(1234567) == "1,234,567"
+    assert with_commas(999) == "999"
+    assert human_duration(40000) == "40 s"
+    assert human_duration(125 * 60000) == "2 h 5 min"
+}

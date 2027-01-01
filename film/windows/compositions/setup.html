@@ -1,0 +1,158 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .stage {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0px 0px 200px 0px);
+    }
+    .mover,
+    .cam {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: 0 0;
+    }
+    /* The window box and its video are sized from TAKE in the script below. */
+    .win {
+      position: absolute;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 10px 24px rgba(28, 20, 23, 0.35);
+    }
+    .win video {
+      position: absolute;
+      display: block;
+    }
+    .title {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 886px;
+      height: 80px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 900;
+      font-size: 64px;
+      line-height: 80px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .title .line,
+    .title .w {
+      display: inline-block;
+    }
+  </style>
+  <div id="root" data-composition-id="setup" data-width="1920" data-height="1080">
+    <div id="setup-stage" class="stage">
+      <div id="setup-in" class="mover">
+        <div id="setup-cam" class="cam">
+          <div id="setup-win" class="win" data-layout-allow-overflow>
+            <!-- welcome: the cursor comes to Get started and clicks -->
+            <video id="setup-a" class="clip" src="assets/take1.mp4" data-start="0" data-duration="1.8" data-media-start="6.4" data-track-index="0" data-hf-media-start-basis="local" muted playsinline></video>
+            <!-- languages, 2x: English selected, then Download -->
+            <video id="setup-b" class="clip" src="assets/take1.mp4" data-start="1.8" data-duration="1.95" data-media-start="21.5" data-playback-rate="2" data-track-index="0" data-hf-media-start-basis="local" muted playsinline></video>
+            <!-- download, 2.5x -->
+            <video id="setup-c" class="clip" src="assets/take1.mp4" data-start="3.75" data-duration="2.44" data-media-start="25.4" data-playback-rate="2.5" data-track-index="0" data-hf-media-start-basis="local" muted playsinline></video>
+            <!-- talk key: held at 72.8, "Got it" at 73.8 -->
+            <video id="setup-d" class="clip" src="assets/take1.mp4" data-start="6.19" data-duration="2.6" data-media-start="72.3" data-track-index="0" data-hf-media-start-basis="local" muted playsinline></video>
+            <!-- try it: the hold, 3x -->
+            <video id="setup-e" class="clip" src="assets/take1.mp4" data-start="8.79" data-duration="2.6333" data-media-start="92.2" data-playback-rate="3" data-track-index="0" data-hf-media-start-basis="local" muted playsinline></video>
+            <!-- try it: release at 100.13, result at 102.13, real time -->
+            <video id="setup-f" class="clip" src="assets/take1.mp4" data-start="11.4233" data-duration="6.0767" data-media-start="100.1" data-track-index="0" data-hf-media-start-basis="local" muted playsinline></video>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="setup-t1" class="title clip" data-start="0.55" data-duration="3.05" data-track-index="1"><span class="line"><span class="w">Set</span> <span class="w">up</span> <span class="w">once:</span> <span class="w">pick</span> <span class="w">your</span> <span class="w">languages</span></span></div>
+    <div id="setup-t2" class="title clip" data-start="3.95" data-duration="2.2" data-track-index="1"><span class="line"><span class="w">40 MB</span> <span class="w">once.</span> <span class="w">Then</span> <span class="w">it</span> <span class="w">works</span> <span class="w">offline</span></span></div>
+    <div id="setup-t3" class="title clip" data-start="6.45" data-duration="2.25" data-track-index="1"><span class="line"><span class="w">Check</span> <span class="w">your</span> <span class="w">talk</span> <span class="w">key</span></span></div>
+    <div id="setup-t4" class="title clip" data-start="9.05" data-duration="2.35" data-track-index="1"><span class="line"><span class="w">Try</span> <span class="w">it</span> <span class="w">before</span> <span class="w">setup</span> <span class="w">ends</span></span></div>
+    <div id="setup-t5" class="title clip" data-start="13.7" data-duration="3.75" data-track-index="1"><span class="line"><span class="w">Say</span> <span class="w">“period”,</span> <span class="w">get</span> <span class="w">a</span> <span class="w">period</span></span></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- From the footage (film/README.md, "Swap in new footage") ----
+      // take1.mp4: the Mochi window, 1504 x 998, with a 2 px window border cropped off each side.
+      const TAKE = { w: 1504, h: 998, crop: 2, scale: 0.76, top: 62 };
+      // Source pixels the camera frames: the setup pages' left column, and the Try step's result card.
+      // private.html starts from the RESULT framing for the match cut: change both together.
+      const COLUMN = [497, 330];
+      const RESULT = [459.5, 346.5];
+      // ---- End of the footage numbers ----
+
+      const boxW = Math.floor((TAKE.w - 2 * TAKE.crop) * TAKE.scale);
+      const boxH = Math.floor((TAKE.h - 2 * TAKE.crop) * TAKE.scale);
+      const left = Math.floor((1920 - boxW) / 2);
+      const px = (n) => `${n}px`;
+      Object.assign(document.querySelector("#setup-win").style, { left: px(left), top: px(TAKE.top), width: px(boxW), height: px(boxH) });
+      document.querySelectorAll("#setup-win video").forEach((v) =>
+        Object.assign(v.style, {
+          left: px(-TAKE.crop * TAKE.scale),
+          top: px(-TAKE.crop * TAKE.scale),
+          width: px(TAKE.w * TAKE.scale),
+          height: px(TAKE.h * TAKE.scale),
+        }),
+      );
+
+      // Camera: centre source point (sx, sy) at screen (tx, ty), scale s.
+      const at = ([sx, sy], s, tx, ty) => ({
+        x: tx - s * (left + (sx - TAKE.crop) * TAKE.scale),
+        y: ty - s * (TAKE.top + (sy - TAKE.crop) * TAKE.scale),
+        scale: s,
+      });
+      const wide = { x: 0, y: 0, scale: 1 };
+      const colIn = at(COLUMN, 1.508, 960, 440); // 4% large: each new page settles
+      const col = at(COLUMN, 1.45, 960, 440);
+      const result = at(RESULT, 1.9, 960, 440);
+
+      const chain = (sel, segs) =>
+        segs.forEach(([a, b, from, to, ease], i) =>
+          tl.fromTo(
+            sel,
+            { ...from },
+            { ...to, duration: b - a - (i < segs.length - 1 ? 1e-4 : 0), ease, immediateRender: i === 0 },
+            a,
+          ),
+        );
+      // The times follow the cuts above: in on the languages page (setup-b), onto the result after it lands.
+      chain("#setup-cam", [
+        [0, 1.8, wide, wide, "none"],
+        [1.8, 2.3, colIn, col, "expo.out"],
+        [2.3, 13.75, col, col, "none"],
+        [13.75, 14.55, col, result, "power2.inOut"],
+        [14.55, 17.5, result, result, "none"],
+      ]);
+
+      // Whip in from the right, the same direction the notes window left in.
+      tl.fromTo("#setup-in", { x: 2000 }, { x: 0, duration: 0.6, ease: "expo.out" }, 0);
+
+      // Setup's captions brighten word by word (talk's blur in per word, private's blur in whole);
+      // times come from each caption's data-start and data-duration.
+      document.querySelectorAll('.title[id^="setup-t"]').forEach((el) => {
+        const tin = Number(el.dataset.start);
+        const tout = tin + Number(el.dataset.duration) - 0.2;
+        tl.fromTo(`#${el.id} .w`, { opacity: 0.2 }, { opacity: 1, duration: 0.12, stagger: 0.085, ease: "power1.out" }, tin);
+        tl.fromTo(
+          `#${el.id} .line`,
+          { opacity: 1, filter: "blur(0px)" },
+          { opacity: 0, filter: "blur(6px)", duration: 0.15, ease: "power2.in", immediateRender: false },
+          tout,
+        );
+      });
+
+      window.__timelines["setup"] = tl;
+    })();
+  </script>
+</template>

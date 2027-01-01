@@ -237,6 +237,22 @@ uint64_t tb_mic_read(uint8_t *dst, size_t len) {
     return 0;
 }
 
+// Non-blocking read for the UI thread: 0 when nothing is buffered yet.
+uint64_t tb_mic_poll(uint8_t *dst, size_t len) {
+    if (tb_mic_stopped) return UINT64_MAX;
+    if (!tb_mic_buf) return 0;
+    os_unfair_lock_lock(&tb_mic_lock);
+    size_t have = tb_mic_buf.length;
+    size_t n = have < len ? have : len;
+    n -= n % sizeof(float);
+    if (n > 0) {
+        memcpy(dst, tb_mic_buf.bytes, n);
+        [tb_mic_buf replaceBytesInRange:NSMakeRange(0, n) withBytes:NULL length:0];
+    }
+    os_unfair_lock_unlock(&tb_mic_lock);
+    return n;
+}
+
 int32_t tb_mic_stop(void) {
     if (tb_mic_engine) {
         [tb_mic_engine.inputNode removeTapOnBus:0];

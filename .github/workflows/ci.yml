@@ -10,9 +10,12 @@ permissions:
 
 jobs:
   macos:
+    name: ci (macos)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install Blood 0.0.28
         run: |
           curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz -o blood-0.0.28-macos-arm64.tar.gz
@@ -31,17 +34,20 @@ jobs:
         run: |
           chmod +x scripts/package-macos.sh
           ./scripts/package-macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mochi-macos-arm64
-          path: dist/mochi-macos-arm64.tar.gz
+          path: dist/Mochi-macos-arm64.dmg
 
   windows:
+    name: ci (windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Install LLVM
-        run: choco install llvm -y --no-progress
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install LLVM and Inno Setup
+        run: choco install llvm innosetup -y --no-progress
       - name: Install Blood 0.0.28
         shell: pwsh
         run: |
@@ -72,7 +78,9 @@ jobs:
       - name: Pack
         shell: pwsh
         run: .\scripts\package-windows.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mochi-windows-x64
-          path: dist/mochi-windows-x64.zip
+          path: |
+            dist/Mochi-Setup-x64.exe
+            dist/mochi-windows-x64.zip

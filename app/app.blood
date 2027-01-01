@@ -1,0 +1,1570 @@
+/// The Mochi app: onboarding, the home window, and the floating bar, in one Runner with two
+/// windows. Dictation never blocks the UI: the engine is a resident child process, downloads are
+/// a child process, and the clipboard restore waits on a timer instead of a sleep.
+namespace mochi
+
+@derive(Copy, Eq, Show)
+pub enum Win { Main, Bar }
+
+@derive(Copy, Eq)
+pub enum Page { Welcome, Languages, Download, Mic, Keys, Try, Done, Home, History, Dictionary, Langs, Settings }
+
+@derive(Copy, Eq)
+pub enum BarPhase { Hidden, Listening, Working, Done, Error }
+
+pub const BAR_W: f32 = 212.0
+pub const BAR_H: f32 = 44.0
+
+/// Hands-free stops on its own after six minutes of audio.
+pub const MAX_SAMPLES: u64 = 5760000
+
+pub enum Msg {
+    Tick
+    Go { page: Page }
+    Query { q: str }
+    Pick { code: str }
+    StartDownload
+    SetDefault { code: str }
+    AddLang { code: str }
+    Preset { n: u64 }
+    ToggleLiteral
+    ToggleHistory
+    ToggleAutostart
+    ClearHistory
+    Copy { ix: u64 }
+    Word { q: str }
+    Src { q: str }
+    Dst { q: str }
+    AddWord
+    AddReplacement
+    RemoveWord { ix: u64 }
+    RemoveReplacement { ix: u64 }
+    Finish
+    HideMain
+    Quit
+}
+
+/// The two child processes: the resident engine and a running download. Child handles are
+/// linear, so they live here, owned by the loop, instead of in `AppState`.
+pub linear struct Kids {
+    pub eng: Option<std.sys.IoChild>
+    pub dl: Option<std.sys.IoChild>
+}
+
+pub fn kids_close(move k: Kids) needs { std.sys.Process } {
+    let Kids { eng, dl } = move k
+    if move eng is .Some(c) { std.sys.IoChild.abort(move c) }
+    if move dl is .Some(c) { std.sys.IoChild.abort(move c) }
+}
+
+/// What a running `mochi fetch PACK --progress` child has reported.
+pub struct Download {
+    pub active: bool = false
+    pub ok: bool = false
+    pub error: str = ""
+    pub codes: Vec<str> = []
+    pub queue: Vec<str> = []
+    pub pack: str = ""
+    pub names: Vec<str> = []
+    pub got: Vec<u64> = []
+    pub total: Vec<u64> = []
+    pub bytes_all: u64 = 0
+    pub bytes_done: u64 = 0
+    pub started_ns: u64 = 0
+    pub buf: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub struct AppState {
+    pub page: Page = Page.Welcome
+    pub onboarding: bool = true
+    pub models: str = "models"
+    pub setup: SetupDoc = SetupDoc {}
+    pub dict: DictDoc = DictDoc {}
+    pub hist: HistoryDoc = HistoryDoc {}
+    pub stats: StatsDoc = StatsDoc {}
+    pub windows: bool = true
+    pub autostart: bool = false
+    pub query: str = ""
+    pub picked: Vec<str> = []
+    pub dl: Download = Download {}
+    pub eng: Engine = Engine {}
+    pub holding: bool = false
+    pub hands_free: bool = false
+    pub samples: Vec<f32> = []
+    pub level: f32 = 0.0
+    pub levels: Vec<f32> = []
+    pub mic_on: bool = false
+    pub mic_heard: bool = false
+    pub mic_label: str = ""
+    pub key_down: bool = false
+    pub keys_ok: bool = false
+    pub release_ns: u64 = 0
+    pub rec_app: str = ""
+    pub wav_seq: u64 = 0
+    pub last: str = ""
+    pub last_item: HistoryItem = HistoryItem {}
+    pub try_text: str = ""
+    pub try_raw: str = ""
+    pub try_note: str = ""
+    pub status: str = ""
+    pub paste: PasteJob = PasteJob {}
+    pub bar: BarPhase = BarPhase.Hidden
+    pub bar_text: str = ""
+    pub bar_until_ns: u64 = 0
+    pub main_visible: bool = true
+    pub quit: bool = false
+    pub ticks: u64 = 0
+    pub word: str = ""
+    pub src: str = ""
+    pub dst: str = ""
+    pub disk_bytes: u64 = 0
+    pub packs: Vec<str> = []
+    pub helpers: bool = false
+    pub now_ms: i64 = 0
+}
+
+// ---- platform words ----------------------------------------------------------------------
+
+pub fn talk_keys(windows: bool, preset: u64) -> Vec<str> {
+    if windows {
+        if preset == 1 { return ["Right Ctrl"] }
+        if preset == 2 { return ["Caps Lock"] }
+        return ["Ctrl", "Win"]
+    }
+    if preset == 1 { return ["fn"] }
+    if preset == 2 { return ["Right Command"] }
+    ["Control", "Option"]
+}
+
+pub fn talk_label(windows: bool, preset: u64) -> str { std.text.join(talk_keys(windows, preset), " + ") }
+
+pub fn preset_names(windows: bool) -> Vec<str> {
+    if windows { return ["Ctrl + Win", "Right Ctrl", "Caps Lock"] }
+    ["Control + Option", "fn (Globe)", "Right Command"]
+}
+
+/// (keys, what they do) for the cheat sheet.
+pub fn shortcut_rows(windows: bool, preset: u64) -> Vec<(str, str)> {
+    let talk = talk_label(windows, preset)
+    let rows: Vec<(str, str)> = []
+    rows.push(("Hold $talk", "Dictate while held; let go to paste"))
+    rows.push(("$talk + Space", "Hands-free: keeps listening; press $talk again to stop"))
+    rows.push(("Esc", "Cancel while listening"))
+    if windows {
+        rows.push(("Alt + Shift + Z", "Paste the last dictation again"))
+        rows.push(("Alt + Shift + X", "Copy the last dictation"))
+    } else {
+        rows.push(("Control + Command + V", "Paste the last dictation again"))
+        rows.push(("Control + Command + C", "Copy the last dictation"))
+    }
+    rows
+}
+
+pub struct LangRow {
+    pub code: str
+    pub name: str
+    pub pack: str
+    pub gz: u64
+}
+
+/// Every language code once, with the pack Mochi downloads for it.
+pub fn lang_rows() -> Vec<LangRow> {
+    let out: Vec<LangRow> = []
+    let seen: Vec<str> = []
+    for p in catalog() {
+        for i in 0u64..p.codes.len() {
+            let code = p.codes[i].clone()
+            if seen.contains(code) { continue }
+            seen.push(code.clone())
+            let pack = resolve_pack(code) ?? p.id.clone()
+            out.push(LangRow { code: code.clone(), name: p.names[i].clone(), pack: pack.clone(), gz: pack_gz(pack) })
+        }
+    }
+    out
+}
+
+pub fn lang_name(code: str) -> str {
+    for r in lang_rows() {
+        if r.code == code { return r.name.clone() }
+    }
+    code.clone()
+}
+
+priv fn row_match(query: str, name: str, code: str) -> bool {
+    if query.len() == 0 { return true }
+    let q = std.text.lower(query)
+    std.text.lower(name).contains(q) || std.text.lower(code).contains(q)
+}
+
+pub fn models_disk_bytes(dir: str) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for f in ["silero_vad.onnx", "tinylid.bin", "tinypar.tpar"] {
+        n += file_size(std.path.join(dir, f)) ?? 0u64
+    }
+    for p in catalog() {
+        n += file_size(std.path.join(dir, pack_file_name(p.id))) ?? 0u64
+    }
+    n
+}
+
+// ---- state from disk ---------------------------------------------------------------------
+
+pub fn app_from_disk(dir: str) -> AppState needs { HostIo, std.sys.Fs, std.sys.Env } {
+    let doc = refresh_setup(dir) ?? SetupDoc {}
+    let dict = load_dict(dir) ?? DictDoc {}
+    let helpers = helpers_ready(dir) ?? false
+    let ready = doc.langs.len() > 0 && helpers
+    let onboarding = !(doc.onboarded && ready)
+    let s = AppState {
+        page: if onboarding { Page.Welcome } else { Page.Home },
+        onboarding: onboarding,
+        models: dir.clone(),
+        windows: std.sys.host_is_windows(),
+        autostart: autostart_on(),
+        hist: load_history(dir),
+        stats: load_stats(dir),
+        disk_bytes: models_disk_bytes(dir),
+        packs: disk_packs(dir) ?? [],
+        helpers: helpers,
+    }
+    s.dict = dict
+    s.setup = doc
+    if onboarding { s.autostart = true }
+    s
+}
+
+priv fn save(mut s: AppState) needs { std.sys.Fs } {
+    save_setup(s.models, s.setup) catch { std.sys.IoError { path: p, .. } => { s.status = "Cannot write $p" } }
+}
+
+// ---- bar and feedback --------------------------------------------------------------------
+
+priv fn flash(mut s: AppState, phase: BarPhase, text: str) {
+    s.bar = phase
+    s.bar_text = text.clone()
+    let hold: u64 = if phase == BarPhase.Error { 2400000000 } else { 1300000000 }
+    s.bar_until_ns = std.perf.now_ns() + hold
+}
+
+// ---- listening ---------------------------------------------------------------------------
+
+priv fn ensure_engine(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let want = resolve_pack(s.setup.default_lang) ?? ""
+    if s.eng.alive && s.eng.pack == want {
+        if s.eng.lang != s.setup.default_lang && !s.eng.busy() {
+            if !engine_switch(mut s.eng, mut k.eng, s.setup.default_lang) { engine_start(mut s.eng, mut k.eng, s.models, s.setup.default_lang) }
+        }
+        return
+    }
+    engine_start(mut s.eng, mut k.eng, s.models, s.setup.default_lang)
+}
+
+priv fn start_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if s.setup.langs.len() == 0 {
+        hook_reset()
+        flash(mut s, BarPhase.Error, "Add a language first")
+        return
+    }
+    ensure_engine(mut s, mut k)
+    let failed = false
+    mic_start() catch {
+        HostError { message: m } => {
+            failed = true
+            flash(mut s, BarPhase.Error, m)
+        }
+    }
+    if failed { hook_reset(); return }
+    s.holding = true
+    s.hands_free = false
+    s.samples.clear()
+    s.levels.clear()
+    s.level = 0.0
+    s.rec_app = foreground_app()
+    s.bar = BarPhase.Listening
+    s.bar_text = ""
+}
+
+priv fn feed_mic(mut s: AppState) needs { HostIo } {
+    let got = mic_poll()
+    if got is .Some(x) {
+        if x.len() == 0 { return }
+        let acc: f32 = 0.0
+        for v in x {
+            acc += v * v
+            if s.holding { s.samples.push(v) }
+        }
+        let rms = std.f32.sqrt(acc / x.len().to_f32())
+        let lvl = std.f32.min(1.0, std.f32.sqrt(rms * 10.0))
+        s.level = s.level * 0.5 + lvl * 0.5
+        s.levels.push(s.level)
+        if s.levels.len() > 40 { s.levels = s.levels.slice(s.levels.len() - 40, s.levels.len()) }
+        if s.level > 0.35 { s.mic_heard = true }
+    }
+}
+
+priv fn stop_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    feed_mic(mut s)
+    mic_stop()
+    feed_mic(mut s)
+    s.holding = false
+    s.hands_free = false
+    if s.samples.len() < 4800 {
+        s.samples.clear()
+        s.bar = BarPhase.Hidden
+        return
+    }
+    let wav = std.path.join(s.models, "dictate-${s.wav_seq % 4}.wav")
+    s.wav_seq += 1
+    let wrote = true
+    write_wav16(wav, s.samples.view_of()) catch { std.sys.IoError { path: p, .. } => { wrote = false; flash(mut s, BarPhase.Error, "Cannot write $p") } }
+    s.samples.clear()
+    if !wrote { return }
+    s.release_ns = std.perf.now_ns()
+    ensure_engine(mut s, mut k)
+    if !engine_transcribe(mut s.eng, mut k.eng, wav) {
+        flash(mut s, BarPhase.Error, if s.eng.error.len() > 0 { s.eng.error.clone() } else { "The engine is not running" })
+        return
+    }
+    s.bar = BarPhase.Working
+    s.bar_text = ""
+}
+
+priv fn cancel_listening(mut s: AppState, say: bool) needs { HostIo } {
+    mic_stop()
+    s.holding = false
+    s.hands_free = false
+    s.samples.clear()
+    if say { flash(mut s, BarPhase.Error, "Cancelled") } else { s.bar = BarPhase.Hidden }
+}
+
+/// Once no clip is waiting for the engine, delete the recordings, so audio never piles up on disk.
+priv fn clear_clips(s: AppState) needs { std.sys.Fs } {
+    if s.eng.queue.contains("T") { return }
+    for i in 0u64..4 {
+        let p = std.path.join(s.models, "dictate-$i.wav")
+        if std.sys.Fs.exists(p) ?? false {
+            std.sys.Fs.remove(p) catch { std.sys.IoError { .. } => () }
+        }
+    }
+}
+
+priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    clear_clips(s)
+    if !r.ok {
+        flash(mut s, BarPhase.Error, if r.error.len() > 0 { r.error.clone() } else { "Transcription failed" })
+        return
+    }
+    let raw = r.text.trim().clone()
+    let lang = s.setup.default_lang.clone()
+    let done = finish_text(s.models, raw, lang, s.setup.literal) catch {
+        HostError { .. } => RewriteOut { raw: raw.clone(), text: raw.clone() }
+        std.sys.IoError { .. } => RewriteOut { raw: raw.clone(), text: raw.clone() }
+    }
+    if done.text.len() == 0 {
+        flash(mut s, BarPhase.Error, "Heard no speech")
+        return
+    }
+    if s.onboarding {
+        s.try_text = done.text.clone()
+        s.try_raw = done.raw.clone()
+        flash(mut s, BarPhase.Done, "Got it")
+    } else {
+        let pasted = true
+        let job = paste_start("${done.text} ") catch {
+            HostError { message: m } => {
+                pasted = false
+                flash(mut s, BarPhase.Error, m)
+                PasteJob {}
+            }
+        }
+        if pasted {
+            s.paste = job
+            flash(mut s, BarPhase.Done, "Pasted")
+        }
+    }
+    let e2e = (std.perf.now_ns() - s.release_ns) / 1000000
+    let item = HistoryItem {
+        ts: std.time.wall_ns() / 1000000,
+        app: s.rec_app.clone(),
+        lang: lang.clone(),
+        raw: done.raw.clone(),
+        text: done.text.clone(),
+        words: count_words(done.text),
+        audio_ms: r.audio_ms,
+        engine_ms: r.total_ms,
+        vad_ms: r.vad_ms,
+        enc_ms: r.enc_ms,
+        dec_ms: r.dec_ms,
+        e2e_ms: e2e,
+        device: r.device.clone(),
+    }
+    if s.onboarding {
+        s.try_note = "${human_secs(r.audio_ms)} of speech, ready ${e2e} ms after you let go, on ${device_label(r.device)}."
+    }
+    s.last = done.text.clone()
+    s.last_item = item.clone()
+    let bad = record_dictation(s.models, mut s.hist, mut s.stats, item, s.setup.keep_history)
+    if bad.len() > 0 { s.status = "Cannot write $bad" }
+}
+
+pub fn human_secs(ms: u64) -> str {
+    let tenths = (ms + 50) / 100
+    "${tenths / 10}.${tenths % 10} s"
+}
+
+pub fn device_label(d: str) -> str {
+    if d == "gpu" { return "the GPU" }
+    if d == "gpu-encoder+cpu-decoder" { return "GPU + CPU" }
+    "the CPU"
+}
+
+priv fn paste_last(mut s: AppState) needs { HostIo } {
+    if s.last.len() == 0 { flash(mut s, BarPhase.Error, "Nothing dictated yet"); return }
+    let job = paste_start("${s.last} ") catch {
+        HostError { message: m } => { flash(mut s, BarPhase.Error, m); return }
+    }
+    s.paste = job
+    flash(mut s, BarPhase.Done, "Pasted again")
+}
+
+priv fn copy_last(mut s: AppState) needs { HostIo } {
+    if s.last.len() == 0 { flash(mut s, BarPhase.Error, "Nothing dictated yet"); return }
+    clipboard_set(s.last) catch { HostError { message: m } => { flash(mut s, BarPhase.Error, m); return } }
+    flash(mut s, BarPhase.Done, "Copied")
+}
+
+priv fn on_key(mut s: AppState, mut k: Kids, ev: i32) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if s.onboarding && s.page == Page.Keys {
+        if ev == 1 { s.keys_ok = true; s.key_down = true }
+        if ev == 2 || ev == 3 || ev == 8 { s.key_down = false }
+        if ev == 6 { hook_reset(); s.key_down = false }
+        return
+    }
+    let live = !s.onboarding || s.page == Page.Try
+    if !live {
+        if ev == 1 || ev == 6 { hook_reset() }
+        return
+    }
+    if ev == 1 {
+        if !s.holding { start_listening(mut s, mut k) }
+    } else if ev == 2 {
+        if s.holding { stop_listening(mut s, mut k) }
+    } else if ev == 3 || ev == 8 {
+        if s.holding { cancel_listening(mut s, ev == 3) }
+    } else if ev == 6 {
+        if s.holding { s.hands_free = true }
+    } else if ev == 5 {
+        paste_last(mut s)
+    } else if ev == 7 {
+        copy_last(mut s)
+    }
+}
+
+// ---- downloads ---------------------------------------------------------------------------
+
+priv fn dl_begin(mut s: AppState, mut k: Kids, codes: Vec<str>) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if s.dl.active { return }
+    let packs: Vec<str> = []
+    for c in codes {
+        let pack = resolve_pack(c) ?? ""
+        if pack.len() == 0 || packs.contains(pack) { continue }
+        if pack_ready(s.models, pack) ?? false { continue }
+        packs.push(pack)
+    }
+    let all: u64 = if helpers_ready(s.models) ?? false { 0 } else { HELPERS_GZ }
+    for p in packs { all += pack_gz(p) }
+    s.dl = Download { active: true, codes: codes.clone(), queue: packs, bytes_all: all, started_ns: std.perf.now_ns() }
+    dl_next(mut s, mut k)
+}
+
+priv fn dl_next(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let need_helpers = !(helpers_ready(s.models) ?? false)
+    if s.dl.queue.len() == 0 && !need_helpers {
+        dl_finish(mut s, mut k)
+        return
+    }
+    let pack = if s.dl.queue.len() > 0 { s.dl.queue[0].clone() } else { "" }
+    if s.dl.queue.len() > 0 { s.dl.queue = s.dl.queue.slice(1, s.dl.queue.len()) }
+    let exe = exe_path()
+    if exe.len() == 0 { s.dl.active = false; s.dl.error = "Cannot find the Mochi program to run the download"; return }
+    let cmd = std.sys.command(exe)
+    if pack.len() > 0 {
+        cmd.args.push("fetch")
+        cmd.args.push(pack.clone())
+    } else {
+        cmd.args.push("helpers")
+    }
+    cmd.args.push("--progress")
+    cmd.args.push("--models")
+    cmd.args.push(s.models.clone())
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = std.sys.Stream.Null
+    opts.detached = true
+    let child = std.sys.spawn_io(cmd, opts) catch {
+        std.sys.IoError { path: p, .. } => { s.dl.active = false; s.dl.error = "Cannot start the download ($p)"; return }
+    }
+    put_child(mut k.dl, move child)
+    s.dl.pack = pack
+    s.dl.ok = false
+    s.dl.names.clear()
+    s.dl.got.clear()
+    s.dl.total.clear()
+}
+
+priv fn dl_note(mut d: Download, name: str, got: u64, total: u64) {
+    for i in 0u64..d.names.len() {
+        if d.names[i] == name {
+            d.got[i] = got
+            d.total[i] = total
+            return
+        }
+    }
+    d.names.push(name.clone())
+    d.got.push(got)
+    d.total.push(total)
+}
+
+pub fn Download.received(d: Download) -> u64 {
+    let n = d.bytes_done
+    for g in d.got { n += g }
+    n
+}
+
+priv fn dl_poll(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let ended = !child_read(mut k.dl, mut s.dl.buf)
+    loop {
+        let .Some(line) = take_line(mut s.dl.buf) else { break }
+        let parts = line.split(" ")
+        if parts.len() == 4 && parts[0] == "progress" {
+            dl_note(mut s.dl, parts[1], std.num.parse_u64(parts[2]) ?? 0u64, std.num.parse_u64(parts[3]) ?? 0u64)
+        } else if line == "ok" {
+            s.dl.ok = true
+        } else if line.starts_with("error ") {
+            s.dl.error = line[6..line.len()].clone()
+        }
+    }
+    if s.dl.ok {
+        end_child(mut k.dl)
+        for t in s.dl.total { s.dl.bytes_done += t }
+        s.dl.got.clear()
+        s.dl.names.clear()
+        s.dl.total.clear()
+        dl_next(mut s, mut k)
+        return
+    }
+    if ended {
+        s.dl.active = false
+        if s.dl.error.len() == 0 { s.dl.error = "The download stopped. Check your connection and try again." }
+    }
+}
+
+priv fn dl_finish(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    s.dl.active = false
+    s.dl.ok = true
+    let doc = refresh_setup(s.models) ?? s.setup.clone()
+    for c in s.dl.codes { note_added(mut doc, c) }
+    if s.onboarding && s.dl.codes.len() > 0 { doc.default_lang = s.dl.codes[0].clone() }
+    if !doc.langs.contains(doc.default_lang) && doc.langs.len() > 0 { doc.default_lang = doc.langs[0].clone() }
+    doc.resident = resolve_pack(doc.default_lang) ?? doc.resident.clone()
+    doc.preset = s.setup.preset
+    doc.keep_history = s.setup.keep_history
+    doc.literal = s.setup.literal
+    doc.onboarded = s.setup.onboarded
+    s.setup = doc
+    save(mut s)
+    s.disk_bytes = models_disk_bytes(s.models)
+    s.packs = disk_packs(s.models) ?? s.packs.clone()
+    s.helpers = helpers_ready(s.models) ?? false
+    ensure_engine(mut s, mut k)
+    if s.onboarding && s.page == Page.Download { go(mut s, mut k, Page.Mic) }
+}
+
+// ---- navigation --------------------------------------------------------------------------
+
+priv fn go(mut s: AppState, mut k: Kids, page: Page) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if s.mic_on && page != Page.Mic {
+        mic_stop()
+        s.mic_on = false
+    }
+    if page == Page.Mic && !s.mic_on {
+        s.mic_heard = false
+        s.levels.clear()
+        let ok = true
+        mic_start() catch { HostError { message: m } => { ok = false; s.status = m } }
+        s.mic_on = ok
+        s.mic_label = mic_name()
+    }
+    if page == Page.Try { ensure_engine(mut s, mut k) }
+    s.status = ""
+    s.page = page
+}
+
+priv fn finish_onboarding(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    s.onboarding = false
+    s.setup.onboarded = true
+    save(mut s)
+    autostart_set(s.autostart) catch { HostError { message: m } => { s.status = m } }
+    go(mut s, mut k, Page.Home)
+}
+
+// ---- messages ----------------------------------------------------------------------------
+
+pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match move msg {
+        Msg.Tick => {
+            s.ticks += 1
+            if s.ticks % 50 == 1 { s.now_ms = std.time.wall_ns() / 1000000 }
+            loop {
+                let ev = hook_poll()
+                if ev == 0 || ev == 4 { break }
+                on_key(mut s, mut k, ev)
+            }
+            if s.holding || s.mic_on { feed_mic(mut s) }
+            if s.holding && s.samples.len() > MAX_SAMPLES {
+                hook_reset()
+                stop_listening(mut s, mut k)
+            }
+            if s.eng.alive {
+                let rep = engine_poll(mut s.eng, mut k.eng)
+                if rep is .Some(r) { on_reply(mut s, r) }
+            } else if s.bar == BarPhase.Working {
+                flash(mut s, BarPhase.Error, if s.eng.error.len() > 0 { s.eng.error.clone() } else { "The engine stopped" })
+            }
+            if s.dl.active { dl_poll(mut s, mut k) }
+            if s.paste.due_ns > 0 {
+                if paste_finish(s.paste) { s.paste = PasteJob {} }
+            }
+            if (s.bar == BarPhase.Done || s.bar == BarPhase.Error) && std.perf.now_ns() > s.bar_until_ns {
+                s.bar = BarPhase.Hidden
+            }
+            if s.ticks % 25 == 0 {
+                let show = std.path.join(s.models, "mochi-show")
+                if std.sys.Fs.exists(show) ?? false {
+                    std.sys.Fs.remove(show) catch { std.sys.IoError { .. } => () }
+                    s.main_visible = true
+                }
+                // The Windows installer and uninstaller drop this file to close a running Mochi.
+                let quit = std.path.join(s.models, "mochi-quit")
+                if std.sys.Fs.exists(quit) ?? false {
+                    std.sys.Fs.remove(quit) catch { std.sys.IoError { .. } => () }
+                    s.quit = true
+                }
+            }
+        }
+        Msg.Go { page } => { go(mut s, mut k, page) }
+        Msg.Query { q } => { s.query = q }
+        Msg.Pick { code } => {
+            if s.picked.contains(code) {
+                let keep: Vec<str> = []
+                for c in s.picked { if c != code { keep.push(c.clone()) } }
+                s.picked = keep
+            } else {
+                s.picked.push(code.clone())
+            }
+        }
+        Msg.StartDownload => {
+            let need = s.picked.clone()
+            let missing = false
+            for c in need {
+                let pack = resolve_pack(c) ?? ""
+                if !(pack_ready(s.models, pack) ?? false) { missing = true }
+            }
+            if !(helpers_ready(s.models) ?? false) && (need.len() > 0 || s.setup.langs.len() > 0) { missing = true }
+            if need.len() == 0 && s.setup.langs.len() == 0 {
+                s.status = "Pick at least one language."
+                return
+            }
+            if !missing {
+                if need.len() > 0 {
+                    for c in need { note_added(mut s.setup, c) }
+                    s.setup.default_lang = need[0].clone()
+                    save(mut s)
+                }
+                go(mut s, mut k, Page.Mic)
+                return
+            }
+            dl_begin(mut s, mut k, need)
+            go(mut s, mut k, Page.Download)
+        }
+        Msg.AddLang { code } => {
+            if s.dl.active { s.status = "One download at a time."; return }
+            dl_begin(mut s, mut k, [code.clone()])
+        }
+        Msg.SetDefault { code } => {
+            s.setup.default_lang = code.clone()
+            s.setup.resident = resolve_pack(code) ?? s.setup.resident.clone()
+            save(mut s)
+            ensure_engine(mut s, mut k)
+        }
+        Msg.Preset { n } => {
+            s.setup.preset = n
+            hook_config(n)
+            save(mut s)
+        }
+        Msg.ToggleLiteral => {
+            s.setup.literal = !s.setup.literal
+            save(mut s)
+        }
+        Msg.ToggleHistory => {
+            s.setup.keep_history = !s.setup.keep_history
+            save(mut s)
+        }
+        Msg.ToggleAutostart => {
+            s.autostart = !s.autostart
+            if !s.onboarding {
+                autostart_set(s.autostart) catch { HostError { message: m } => { s.status = m } }
+                s.autostart = autostart_on()
+            }
+        }
+        Msg.ClearHistory => {
+            let bad = clear_history(s.models, mut s.hist)
+            s.status = if bad.len() > 0 { "Cannot write $bad" } else { "History cleared." }
+        }
+        Msg.Copy { ix } => {
+            if ix < s.hist.items.len() {
+                clipboard_set(s.hist.items[ix].text) catch { HostError { message: m } => { s.status = m; return } }
+                s.status = "Copied."
+            }
+        }
+        Msg.Word { q } => { s.word = q }
+        Msg.Src { q } => { s.src = q }
+        Msg.Dst { q } => { s.dst = q }
+        Msg.AddWord => {
+            let w = s.word.trim().clone()
+            if w.len() == 0 { return }
+            if !s.dict.words.contains(w) { s.dict.words.push(w) }
+            save_dict(s.models, s.dict) catch { std.sys.IoError { path: p, .. } => { s.status = "Cannot write $p"; return } }
+            s.word = ""
+        }
+        Msg.AddReplacement => {
+            let a = s.src.trim().clone()
+            let b = s.dst.trim().clone()
+            if a.len() == 0 || b.len() == 0 { s.status = "Type what you say and how it should be written."; return }
+            s.dict.replacements.push(DictPair { src: a, dst: b })
+            save_dict(s.models, s.dict) catch { std.sys.IoError { path: p, .. } => { s.status = "Cannot write $p"; return } }
+            s.src = ""
+            s.dst = ""
+        }
+        Msg.RemoveWord { ix } => {
+            let keep: Vec<str> = []
+            for i in 0u64..s.dict.words.len() { if i != ix { keep.push(s.dict.words[i].clone()) } }
+            s.dict.words = keep
+            save_dict(s.models, s.dict) catch { std.sys.IoError { path: p, .. } => { s.status = "Cannot write $p" } }
+        }
+        Msg.RemoveReplacement { ix } => {
+            let keep: Vec<DictPair> = []
+            for i in 0u64..s.dict.replacements.len() { if i != ix { keep.push(s.dict.replacements[i].clone()) } }
+            s.dict.replacements = keep
+            save_dict(s.models, s.dict) catch { std.sys.IoError { path: p, .. } => { s.status = "Cannot write $p" } }
+        }
+        Msg.Finish => { finish_onboarding(mut s, mut k) }
+        Msg.HideMain => { s.main_visible = false }
+        Msg.Quit => { s.quit = true }
+    }
+    let _ = cmds
+}
+
+// ---- drawing: shared pieces --------------------------------------------------------------
+
+priv fn progress_line(mut v: ui.View<Msg>, key: str, frac: f32, w: f32) {
+    let track = v.style(track_style())
+    let fill = v.style(fill_style())
+    let f = std.f32.max(0.0, std.f32.min(1.0, frac))
+    v.row(key, ui.Box.row(0.0).with_style(track).with_size(ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: 8.0 })) { mut v =>
+        if f * w >= 8.0 { v.rect("fill", ui.Box.fixed(f * w, 8.0).with_style(fill)) }
+    }
+}
+
+priv fn paint_levels(mut c: ui.canvas.Ctx, levels: Vec<f32>, w: f32, h: f32, n: u64, ink: ui.Color, pill: f32) {
+    let step = w / n.to_f32()
+    let st = ui.canvas.StrokeStyle { width: pill, ink: ink, caps: ui.CAP_ROUND }
+    for i in 0u64..n {
+        let lvl: f32 = if levels.len() + i >= n { levels[levels.len() + i - n] } else { 0.0 }
+        let half = std.f32.max(0.01, lvl * (h - pill) * 0.5)
+        let x = step * (i.to_f32() + 0.5)
+        c.line(ui.canvas.Pt.new(x, h * 0.5 - half), ui.canvas.Pt.new(x, h * 0.5 + half), st)
+    }
+}
+
+priv fn paint_dots(mut c: ui.canvas.Ctx, t_ns: u64, w: f32, h: f32, ink: ui.Color) {
+    for i in 0u64..3 {
+        let phase = ((t_ns / 1000000 + i * 180) % 900).to_f32() / 900.0
+        let a = 0.35 + 0.65 * (0.5 + 0.5 * std.f32.sin(phase * 2.0 * std.f32.PI))
+        let x = w * 0.5 + (i.to_f32() - 1.0) * 12.0
+        c.set_alpha(a)
+        c.line(ui.canvas.Pt.new(x, h * 0.5), ui.canvas.Pt.new(x, h * 0.5 + 0.01), ui.canvas.StrokeStyle { width: 6.0, ink: ink, caps: ui.CAP_ROUND })
+    }
+    c.set_alpha(1.0)
+}
+
+priv fn keycaps(mut v: ui.View<Msg>, key: str, keys: Vec<str>, lit: bool) {
+    let cap = v.style(if lit { key_on_style() } else { key_style() })
+    let txt = v.style(if lit { key_on_text_style() } else { key_text_style() })
+    let plus = v.style(mute_style())
+    v.row(key, ui.Box.row(10.0).with_align(ui.Align.Center).with_size(ui.Sizing.Hug, ui.Sizing.Hug)) { mut v =>
+        for i in 0u64..keys.len() {
+            if i > 0 { v.text("plus-$i", "+", plus) }
+            v.row_at("cap", i, ui.Box.row(0.0).with_style(cap).with_size(ui.Sizing.Hug, ui.Sizing.Hug)) { mut v =>
+                v.text("k", keys[i], txt)
+            }
+        }
+    }
+}
+
+priv fn stat_card(mut v: ui.View<Msg>, key: str, label: str, value: str, note: str, accent: bool) {
+    let card = v.style(card_style())
+    let lab = v.style(mute_style())
+    let big = v.style(if accent { stat_accent_style() } else { stat_style() })
+    let small = v.style(faint_style())
+    v.col(key, ui.Box.col(4.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("l", label, lab)
+        v.text("v", value, big)
+        v.text("n", note, small)
+    }
+}
+
+// ---- drawing: onboarding -----------------------------------------------------------------
+
+priv fn step_index(p: Page) -> u64 {
+    match p {
+        Page.Welcome => 0u64
+        Page.Languages => 1u64
+        Page.Download => 2u64
+        Page.Mic => 3u64
+        Page.Keys => 4u64
+        Page.Try => 5u64
+        Page.Done => 6u64
+        _ => 0u64
+    }
+}
+
+priv fn stage_caption(s: AppState) -> (str, str) {
+    match s.page {
+        Page.Welcome => ("Hi, I'm Mochi.", "I turn your voice into text, right here on your computer.")
+        Page.Languages => ("Pick your languages.", "You can add more later from the Languages page.")
+        Page.Download => ("Fetching the models.", "About 40 MB per language pack, once.")
+        Page.Mic => (if s.mic_heard { "I can hear you." } else { "Say something." }, "Your audio never leaves this computer.")
+        Page.Keys => (if s.keys_ok { "That's the one." } else { "Hold the keys." }, "This works in every app, even when Mochi is hidden.")
+        Page.Try => (if s.holding { "Listening..." } else if s.try_text.len() > 0 { "Nice." } else { "Your turn." }, "Hold, speak, let go.")
+        _ => ("All set.", "Hold the keys anywhere and start talking.")
+    }
+}
+
+priv fn draw_stage(s: AppState, mut v: ui.View<Msg>) {
+    let stage = v.style(stage_style())
+    let t1 = v.style(stage_title_style())
+    let t2 = v.style(stage_body_style())
+    let (title, body) = stage_caption(s)
+    let lively = s.holding || s.key_down || (s.page == Page.Mic && s.level > 0.35)
+    v.col("stage", ui.Box.col(14.0).with_style(stage).with_size(ui.Sizing.Fixed { pt: 340.0 }, ui.Sizing.Fill).with_justify(ui.Justify.Center).with_align(ui.Align.Center)) { mut v =>
+        v.canvas("mochi", ui.Size.new(190.0, 190.0), |mut c, t| {
+            paint_mascot(mut c, t.ns, 0.0, 0.0, 190.0, rice(), blush(), ink(), lively)
+        })
+        v.text("cap", title, t1)
+        v.text_box("sub", body, ui.Sizing.Fixed { pt: 260.0 }, ui.Sizing.Hug, t2)
+        v.row("dots", ui.Box.row(6.0)) { mut v =>
+            let on = v.style(ui.Style.plain().with_bg(rice()).with_radius(4.0))
+            let off = v.style(ui.Style.plain().with_bg(anko_deep()).with_radius(4.0))
+            let cur = step_index(s.page)
+            for i in 0u64..7 {
+                v.rect("d$i", if i == cur { ui.Box.fixed(22.0, 8.0).with_style(on) } else { ui.Box.fixed(8.0, 8.0).with_style(off) })
+            }
+        }
+    }
+}
+
+priv fn nav_row(mut v: ui.View<Msg>, back: Option<Page>, next_label: str, move next: Msg) {
+    let btn = v.style(btn_style())
+    let ghost = v.style(ghost_btn_style())
+    v.row("nav", ui.Box.row(10.0).with_align(ui.Align.Center)) { mut v =>
+        if back is .Some(p) { v.button_styled("back", "Back", ghost, Msg.Go { page: p }) }
+        v.button_styled("next", next_label, btn, move next)
+    }
+}
+
+priv fn draw_welcome(s: AppState, mut v: ui.View<Msg>) {
+    let chip = v.style(chip_style())
+    let chip_t = v.style(chip_text_style())
+    let d1 = v.style(display_style())
+    let d2 = v.style(display_accent_style())
+    let lead = v.style(lead_style())
+    let body = v.style(body_style())
+    let faint = v.style(faint_style())
+    v.row("chip", ui.Box.row(0.0).with_style(chip).with_size(ui.Sizing.Hug, ui.Sizing.Hug)) { mut v => v.text("t", "Private dictation · open source", chip_t) }
+    v.col("head", ui.Box.col(0.0)) { mut v =>
+        v.text("a", "Talk.", d1)
+        v.text("b", "Mochi types.", d2)
+    }
+    v.text_box("lead", "Hold ${talk_label(s.windows, s.setup.preset)}, say what you mean, let go. Clean text lands wherever your cursor is. Speech is turned into text on this computer: no account, no cloud.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.col("points", ui.Box.col(8.0)) { mut v =>
+        v.text("p1", "•  Works in any app with a text box", body)
+        v.text("p2", "•  38 language packs, more than 100 language and script codes", body)
+        v.text("p3", "•  Filler words, spoken punctuation, and lists cleaned up for you", body)
+    }
+    nav_row(mut v, .None, "Get started", Msg.Go { page: Page.Languages })
+    v.text_box("foot", "Setup downloads about 40 MB per language once. After that Mochi works offline.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
+}
+
+priv fn draw_languages(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let mute = v.style(mute_style())
+    let body = v.style(body_style())
+    let field = v.style(field_style())
+    let row = v.style(card_style())
+    let small = v.style(small_btn_style())
+    let on = v.style(btn_style())
+    let chip_t = v.style(accent_text_style())
+    let faint = v.style(faint_style())
+    v.text("t", "Which languages do you speak?", title)
+    v.text_box("m", "Each pack covers a few related languages. Mochi downloads only what you pick.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+    v.field("q", "Search languages", s.query, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.Query { q } })
+    v.scroll("list", ui.Box.fill().with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
+        v.col("rows", ui.Box.col(6.0)) { mut v =>
+            let ix: u64 = 0
+            for r in lang_rows() {
+                if !row_match(s.query, r.name, r.code) { continue }
+                let installed = s.packs.contains(r.pack)
+                let picked = s.picked.contains(r.code)
+                v.row_at("lang", ix, ui.Box.row(10.0).with_style(row).with_align(ui.Align.Center).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+                    v.col("n", ui.Box.col(2.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+                        v.text("name", "${r.name}", body)
+                        v.text("meta", "${r.code} · pack ${r.pack} · ${human_bytes(r.gz)}", faint)
+                    }
+                    if installed {
+                        v.text("ok", "Installed", chip_t)
+                    }
+                    v.button_styled("pick", if picked { "Selected" } else { "Select" }, if picked { on } else { small }, Msg.Pick { code: r.code.clone() })
+                }
+                ix += 1
+            }
+        }
+    }
+    let total: u64 = 0
+    let packs: Vec<str> = []
+    for c in s.picked {
+        let p = resolve_pack(c) ?? ""
+        if p.len() > 0 && !packs.contains(p) && !s.packs.contains(p) {
+            packs.push(p.clone())
+            total += pack_gz(p)
+        }
+    }
+    if packs.len() > 0 && !s.helpers { total += HELPERS_GZ }
+    let summary = if s.picked.len() == 0 { "Nothing selected yet." } else if total == 0 { "Already on this computer." } else { "Download: ${human_bytes(total)}" }
+    v.text("sum", if s.status.len() > 0 { s.status.clone() } else { summary }, mute)
+    nav_row(mut v, .Some(Page.Welcome), if total > 0 { "Download" } else { "Continue" }, Msg.StartDownload)
+}
+
+priv fn draw_download(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let mute = v.style(mute_style())
+    let body = v.style(body_style())
+    let faint = v.style(faint_style())
+    let card = v.style(card_style())
+    let d = s.dl
+    let got = d.received()
+    let frac: f32 = if d.bytes_all > 0 { got.to_f32() / d.bytes_all.to_f32() } else { 1.0 }
+    let secs = (std.perf.now_ns() - d.started_ns).to_f32() / 1000000000.0
+    let rate: f32 = if secs > 0.5 { got.to_f32() / secs } else { 0.0 }
+    v.text("t", if d.active { "Downloading your languages" } else if d.error.len() > 0 { "The download stopped" } else { "Downloaded" }, title)
+    v.col("card", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        progress_line(mut v, "all", frac, 520.0)
+        let left: u64 = if d.bytes_all > got { d.bytes_all - got } else { 0 }
+        let eta = if rate > 1000.0 { " · about ${(left.to_f32() / rate).to_u64() + 1} s left" } else { "" }
+        v.text("n", "${human_bytes(got)} of ${human_bytes(d.bytes_all)}${if rate > 1000.0 { " · ${human_bytes(rate.to_u64())}/s" } else { "" }}$eta", body)
+        for i in 0u64..d.names.len() {
+            v.row_at("f", i, ui.Box.row(10.0).with_align(ui.Align.Center)) { mut v =>
+                v.text("name", d.names[i], faint)
+                v.text("sz", "${human_bytes(d.got[i])} / ${human_bytes(d.total[i])}", faint)
+            }
+        }
+    }
+    if d.error.len() > 0 {
+        v.text_box("err", d.error, ui.Sizing.Fill, ui.Sizing.Hug, body)
+        nav_row(mut v, .Some(Page.Languages), "Try again", Msg.StartDownload)
+    } else if !d.active {
+        nav_row(mut v, .Some(Page.Languages), "Continue", Msg.Go { page: Page.Mic })
+    }
+    v.text_box("m", "From Hugging Face (TelegramMessenger/TinyASR) into ${s.models}. Nothing else is sent anywhere.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+}
+
+priv fn draw_mic(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let lead = v.style(lead_style())
+    let mute = v.style(mute_style())
+    let card = v.style(card_style())
+    v.text("t", "Check your microphone", title)
+    v.text_box("l", "Say a few words at your normal volume. The bars should jump when you talk.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.col("meter", ui.Box.col(8.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        let lv = s.levels.clone()
+        v.canvas("lv", ui.Size.new(520.0, 72.0), |mut c, _| { paint_levels(mut c, lv, 520.0, 72.0, 40, anko(), 6.0) })
+        v.text("name", if s.mic_label.len() > 0 { "Microphone: ${s.mic_label}" } else { "Default microphone" }, mute)
+    }
+    if s.status.len() > 0 { v.text_box("st", s.status, ui.Sizing.Fill, ui.Sizing.Hug, mute) }
+    nav_row(mut v, .Some(Page.Languages), if s.mic_heard { "Sounds good" } else { "Skip for now" }, Msg.Go { page: Page.Keys })
+}
+
+priv fn draw_keys(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let lead = v.style(lead_style())
+    let mute = v.style(mute_style())
+    let card = v.style(card_style())
+    let small = v.style(small_btn_style())
+    let on = v.style(btn_style())
+    v.text("t", "Your talk key", title)
+    v.text_box("l", "Hold ${talk_label(s.windows, s.setup.preset)} now. Mochi listens while you hold it and types when you let go.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.col("keys", ui.Box.col(12.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug).with_align(ui.Align.Center)) { mut v =>
+        keycaps(mut v, "caps", talk_keys(s.windows, s.setup.preset), s.key_down)
+        v.text("state", if s.key_down { "Holding. Let go when you're done talking." } else if s.keys_ok { "Got it. That's your talk key." } else { "Waiting for the keys..." }, mute)
+    }
+    v.text("pre", "Prefer another key?", mute)
+    v.row("presets", ui.Box.row(8.0)) { mut v =>
+        let names = preset_names(s.windows)
+        for i in 0u64..names.len() {
+            v.button_styled("p$i", names[i], if s.setup.preset == i { on } else { small }, Msg.Preset { n: i })
+        }
+    }
+    if !s.windows && s.setup.preset == 1 {
+        v.text_box("fn", "For fn, set System Settings > Keyboard > \"Press Globe key to\" to Do Nothing.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+    }
+    nav_row(mut v, .Some(Page.Mic), if s.keys_ok { "Continue" } else { "Skip" }, Msg.Go { page: Page.Try })
+}
+
+priv fn draw_try(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let lead = v.style(lead_style())
+    let mute = v.style(mute_style())
+    let faint = v.style(faint_style())
+    let card = v.style(tint_card_style())
+    let big = v.style(ui.Style.plain().with_color(ink()).with_font(ui.Font.sized(18.0, ui.FACE_REGULAR)))
+    v.text("t", "Try it", title)
+    v.text_box("l", "Hold ${talk_label(s.windows, s.setup.preset)} and say: \"Let's meet on Tuesday at three, period. Bring the draft, um, the second draft.\"", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.col("pad", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Fixed { pt: 190.0 })) { mut v =>
+        if s.holding {
+            let lv = s.levels.clone()
+            v.canvas("lv", ui.Size.new(480.0, 60.0), |mut c, _| { paint_levels(mut c, lv, 480.0, 60.0, 32, anko(), 6.0) })
+            v.text("h", "Listening. Let go to see your text.", mute)
+        } else if s.bar == BarPhase.Working {
+            v.canvas("w", ui.Size.new(120.0, 40.0), |mut c, t| { paint_dots(mut c, t.ns, 120.0, 40.0, anko()) })
+            v.text("h", "Turning speech into text...", mute)
+        } else if s.try_text.len() > 0 {
+            v.text_box("out", s.try_text, ui.Sizing.Fill, ui.Sizing.Hug, big)
+            if s.try_raw != s.try_text { v.text_box("raw", "Heard: ${s.try_raw}", ui.Sizing.Fill, ui.Sizing.Hug, faint) }
+            v.text_box("note", s.try_note, ui.Sizing.Fill, ui.Sizing.Hug, mute)
+        } else {
+            v.text("ph", "Your words will appear here.", faint)
+        }
+    }
+    if s.eng.error.len() > 0 { v.text_box("err", s.eng.error, ui.Sizing.Fill, ui.Sizing.Hug, mute) }
+    else if !s.eng.ready { v.text("load", "Loading the ${lang_name(s.setup.default_lang)} model...", faint) }
+    nav_row(mut v, .Some(Page.Keys), if s.try_text.len() > 0 { "Continue" } else { "Skip" }, Msg.Go { page: Page.Done })
+}
+
+priv fn draw_shortcuts(s: AppState, mut v: ui.View<Msg>) {
+    let card = v.style(card_style())
+    let keys = v.style(heading_style())
+    let body = v.style(mute_style())
+    v.col("sheet", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        let rows = shortcut_rows(s.windows, s.setup.preset)
+        for i in 0u64..rows.len() {
+            v.row_at("r", i, ui.Box.row(12.0).with_align(ui.Align.Center)) { mut v =>
+                v.text_box("k", rows[i].0, ui.Sizing.Fixed { pt: 210.0 }, ui.Sizing.Hug, keys)
+                v.text_box("d", rows[i].1, ui.Sizing.Fill, ui.Sizing.Hug, body)
+            }
+        }
+    }
+}
+
+priv fn draw_done(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let lead = v.style(lead_style())
+    v.text("t", "You're set", title)
+    v.text_box("l", "Mochi keeps running in the background. Close this window any time; your talk key keeps working.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    draw_shortcuts(s, mut v)
+    ui.kit.switch(mut v, "auto", if s.windows { "Start Mochi when I sign in" } else { "Start Mochi when I log in" }, s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
+    nav_row(mut v, .Some(Page.Try), "Open Mochi", Msg.Finish)
+}
+
+priv fn draw_onboarding(s: AppState, mut v: ui.View<Msg>) {
+    let page = v.style(page_style())
+    v.row("onb", ui.Box.row(0.0).with_style(page).with_size(ui.Sizing.Fill, ui.Sizing.Fill).with_pad_all(20.0)) { mut v =>
+        v.col("left", ui.Box.col(16.0).with_size(ui.Sizing.Fill, ui.Sizing.Fill).with_pad_xy(28.0, 20.0)) { mut v =>
+            match s.page {
+                Page.Welcome => draw_welcome(s, mut v)
+                Page.Languages => draw_languages(s, mut v)
+                Page.Download => draw_download(s, mut v)
+                Page.Mic => draw_mic(s, mut v)
+                Page.Keys => draw_keys(s, mut v)
+                Page.Try => draw_try(s, mut v)
+                _ => draw_done(s, mut v)
+            }
+        }
+        draw_stage(s, mut v)
+    }
+}
+
+// ---- drawing: home window ----------------------------------------------------------------
+
+priv fn nav_button(s: AppState, mut v: ui.View<Msg>, key: str, label: str, p: Page) {
+    let st = v.style(if s.page == p { nav_on_style() } else { nav_style() })
+    v.button_box(key, label, ui.Sizing.Fill, ui.Sizing.Hug, st, Msg.Go { page: p })
+}
+
+priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
+    let side = v.style(sidebar_style())
+    let name = v.style(title_style())
+    let faint = v.style(faint_style())
+    let chip = v.style(chip_style())
+    let chip_t = v.style(chip_text_style())
+    let link = v.style(link_btn_style())
+    v.col("side", ui.Box.col(6.0).with_style(side).with_size(ui.Sizing.Fixed { pt: 212.0 }, ui.Sizing.Fill)) { mut v =>
+        v.row("brand", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+            let lively = s.holding
+            v.canvas("m", ui.Size.new(40.0, 40.0), |mut c, t| { paint_mascot(mut c, t.ns, 0.0, 0.0, 40.0, anko(), anko_deep(), rice(), lively) })
+            v.text("n", "Mochi", name)
+        }
+        v.spacer("gap", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 10.0 })
+        nav_button(s, mut v, "home", "Home", Page.Home)
+        nav_button(s, mut v, "hist", "History", Page.History)
+        nav_button(s, mut v, "dict", "Dictionary", Page.Dictionary)
+        nav_button(s, mut v, "langs", "Languages", Page.Langs)
+        nav_button(s, mut v, "set", "Settings", Page.Settings)
+        v.spacer("push", ui.Sizing.Fill, ui.Sizing.Fill)
+        v.row("state", ui.Box.row(0.0).with_style(chip)) { mut v =>
+            let st = if s.holding { "Listening" } else if s.bar == BarPhase.Working { "Working" } else if s.eng.ready { "Ready · ${s.setup.default_lang}" } else if s.eng.error.len() > 0 { "Engine stopped" } else { "Loading ${s.setup.default_lang}" }
+            v.text("t", st, chip_t)
+        }
+        v.text_box("hint", "Hold ${talk_label(s.windows, s.setup.preset)} in any app.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        v.button_box("hide", "Hide window", ui.Sizing.Fill, ui.Sizing.Hug, link, Msg.HideMain)
+        v.button_box("quit", "Quit Mochi", ui.Sizing.Fill, ui.Sizing.Hug, link, Msg.Quit)
+    }
+}
+
+priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let lead = v.style(lead_style())
+    let mute = v.style(mute_style())
+    let faint = v.style(faint_style())
+    let body = v.style(body_style())
+    let head = v.style(heading_style())
+    let tint = v.style(tint_card_style())
+    let card = v.style(card_style())
+    let week = words_this_week(s.hist, s.now_ms)
+    v.text("t", "Hold ${talk_label(s.windows, s.setup.preset)} and talk.", title)
+    v.text_box("l", "Mochi types into whatever app has your cursor. Let go to paste. Esc cancels.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.row("stats", ui.Box.row(12.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        stat_card(mut v, "words", "Words dictated", with_commas(s.stats.words), "${with_commas(week)} in the last 7 days", false)
+        stat_card(mut v, "saved", "Time saved", human_duration(s.stats.saved_ms), "vs typing at $TYPING_WPM WPM", true)
+        let wpm = speaking_wpm(s.stats)
+        stat_card(mut v, "speed", "You speak at", if wpm > 0 { "$wpm WPM" } else { "—" }, if wpm > TYPING_WPM { "${wpm * 10 / TYPING_WPM / 10}.${wpm * 10 / TYPING_WPM % 10}x typing speed" } else { "Average typing: $TYPING_WPM WPM" }, false)
+        let med = median_e2e(s.hist, 20)
+        stat_card(mut v, "lat", "Release to paste", if med > 0 { "$med ms" } else { "—" }, "median of the last 20", false)
+    }
+    v.col("flow", ui.Box.col(6.0).with_style(tint).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Cost", head)
+        let line = if week > FLOW_FREE_WORDS_WEEK {
+            "You dictated ${with_commas(week)} words this week. Wispr Flow's free plan stops at ${with_commas(FLOW_FREE_WORDS_WEEK)}, so this would need Flow Pro at $$$FLOW_PRO_USD_MONTH a month (billed yearly). Mochi costs $$0."
+        } else {
+            "Mochi is free and runs offline. For comparison, Wispr Flow's free plan allows ${with_commas(FLOW_FREE_WORDS_WEEK)} words a week; Pro is $$$FLOW_PRO_USD_MONTH a month billed yearly."
+        }
+        v.text_box("b", line, ui.Sizing.Fill, ui.Sizing.Hug, body)
+        v.text_box("p", "Audio sent to a server: 0 bytes. ${human_duration(s.stats.audio_ms)} of speech processed on this computer.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+    }
+    v.text("rh", "Recent", head)
+    if s.hist.items.len() == 0 {
+        v.text("none", "Your dictations show up here.", faint)
+    }
+    v.col("recent", ui.Box.col(8.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        let n = std.num.min(5u64, s.hist.items.len())
+        for i in 0u64..n {
+            let it = s.hist.items[i].clone()
+            v.col_at("it", i, ui.Box.col(4.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+                v.text_box("x", it.text, ui.Sizing.Fill, ui.Sizing.Hug, body)
+                v.text("m", "${if it.app.len() > 0 { it.app.clone() } else { "app" }} · ${it.lang} · ${it.words} words · ${it.e2e_ms} ms", faint)
+            }
+        }
+    }
+}
+
+priv fn draw_history(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let mute = v.style(mute_style())
+    let faint = v.style(faint_style())
+    let body = v.style(body_style())
+    let card = v.style(card_style())
+    let small = v.style(small_btn_style())
+    v.row("top", ui.Box.row(12.0).with_align(ui.Align.Center).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("t", "History", title)
+        v.spacer("s", ui.Sizing.Fill, ui.Sizing.Hug)
+        v.button_styled("clear", "Clear history", small, Msg.ClearHistory)
+    }
+    ui.kit.switch(mut v, "keep", "Keep a history of what I dictate (stored only on this computer)", s.setup.keep_history, Msg.ToggleHistory, ui.tokens.Theme.Light)
+    if s.status.len() > 0 { v.text("st", s.status, mute) }
+    if s.hist.items.len() == 0 { v.text("none", "Nothing here yet.", faint) }
+    let n = std.num.min(200u64, s.hist.items.len())
+    for i in 0u64..n {
+        let it = s.hist.items[i].clone()
+        v.row_at("it", i, ui.Box.row(12.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug).with_align(ui.Align.Center)) { mut v =>
+            v.col("c", ui.Box.col(4.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+                v.text_box("x", it.text, ui.Sizing.Fill, ui.Sizing.Hug, body)
+                v.text("m", "${if it.app.len() > 0 { it.app.clone() } else { "app" }} · ${it.lang} · ${human_secs(it.audio_ms)} audio · engine ${it.engine_ms} ms · paste ${it.e2e_ms} ms", faint)
+            }
+            v.button_styled("copy", "Copy", small, Msg.Copy { ix: i })
+        }
+    }
+}
+
+priv fn draw_dictionary(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let mute = v.style(mute_style())
+    let head = v.style(heading_style())
+    let body = v.style(body_style())
+    let card = v.style(card_style())
+    let field = v.style(field_style())
+    let btn = v.style(btn_style())
+    let small = v.style(small_btn_style())
+    v.text("t", "Dictionary", title)
+    v.text_box("m", "Names and terms Mochi should keep exactly as you spell them, and words to swap for something else.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+    if s.status.len() > 0 { v.text("st", s.status, mute) }
+    v.col("words", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Words to keep", head)
+        v.row("add", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+            v.field("w", "e.g. Kubernetes, Aoife, TinyASR", s.word, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.Word { q } })
+            v.button_styled("add", "Add", btn, Msg.AddWord)
+        }
+        for i in 0u64..s.dict.words.len() {
+            v.row_at("w", i, ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+                v.text_box("x", s.dict.words[i], ui.Sizing.Fill, ui.Sizing.Hug, body)
+                v.button_styled("rm", "Remove", small, Msg.RemoveWord { ix: i })
+            }
+        }
+    }
+    v.col("reps", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Replacements", head)
+        v.row("add", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+            v.field("a", "When I say", s.src, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.Src { q } })
+            v.field("b", "Write", s.dst, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.Dst { q } })
+            v.button_styled("add", "Add", btn, Msg.AddReplacement)
+        }
+        for i in 0u64..s.dict.replacements.len() {
+            let pr = s.dict.replacements[i].clone()
+            v.row_at("r", i, ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+                v.text_box("x", "${pr.src}  →  ${pr.dst}", ui.Sizing.Fill, ui.Sizing.Hug, body)
+                v.button_styled("rm", "Remove", small, Msg.RemoveReplacement { ix: i })
+            }
+        }
+    }
+}
+
+priv fn draw_langs(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let mute = v.style(mute_style())
+    let body = v.style(body_style())
+    let faint = v.style(faint_style())
+    let head = v.style(heading_style())
+    let card = v.style(card_style())
+    let field = v.style(field_style())
+    let small = v.style(small_btn_style())
+    let chip_t = v.style(accent_text_style())
+    v.text("t", "Languages", title)
+    v.text_box("m", "Mochi uses one language at a time: the default. Switch it here; the model stays loaded between dictations.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+    if s.dl.active || s.dl.error.len() > 0 {
+        v.col("dl", ui.Box.col(8.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+            let got = s.dl.received()
+            let frac: f32 = if s.dl.bytes_all > 0 { got.to_f32() / s.dl.bytes_all.to_f32() } else { 1.0 }
+            v.text("h", if s.dl.active { "Downloading ${s.dl.pack}" } else { "Download stopped" }, head)
+            if s.dl.active { progress_line(mut v, "p", frac, 480.0) }
+            v.text("n", if s.dl.error.len() > 0 { s.dl.error.clone() } else { "${human_bytes(got)} of ${human_bytes(s.dl.bytes_all)}" }, faint)
+        }
+    }
+    v.text("ih", "On this computer", head)
+    v.col("inst", ui.Box.col(6.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        for i in 0u64..s.setup.langs.len() {
+            let code = s.setup.langs[i].clone()
+            v.row_at("i", i, ui.Box.row(10.0).with_style(card).with_align(ui.Align.Center).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+                v.text_box("n", "${lang_name(code)} (${code})", ui.Sizing.Fill, ui.Sizing.Hug, body)
+                if code == s.setup.default_lang { v.text("d", "Default", chip_t) } else { v.button_styled("use", "Make default", small, Msg.SetDefault { code: code.clone() }) }
+            }
+        }
+    }
+    v.text("ah", "Add a language", head)
+    v.field("q", "Search languages", s.query, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.Query { q } })
+    let ix: u64 = 0
+    for r in lang_rows() {
+        if ix >= 40 { break }
+        if !row_match(s.query, r.name, r.code) { continue }
+        if s.setup.langs.contains(r.code) { continue }
+        v.row_at("a", ix, ui.Box.row(10.0).with_style(card).with_align(ui.Align.Center).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+            v.col("n", ui.Box.col(2.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+                v.text("name", r.name, body)
+                v.text("meta", "${r.code} · pack ${r.pack} · ${human_bytes(r.gz)}", faint)
+            }
+            v.button_styled("get", "Download", small, Msg.AddLang { code: r.code.clone() })
+        }
+        ix += 1
+    }
+}
+
+priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
+    let title = v.style(title_style())
+    let mute = v.style(mute_style())
+    let faint = v.style(faint_style())
+    let head = v.style(heading_style())
+    let body = v.style(body_style())
+    let card = v.style(card_style())
+    let small = v.style(small_btn_style())
+    let on = v.style(btn_style())
+    v.text("t", "Settings", title)
+    if s.status.len() > 0 { v.text("st", s.status, mute) }
+    v.col("keys", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Talk key", head)
+        v.row("presets", ui.Box.row(8.0)) { mut v =>
+            let names = preset_names(s.windows)
+            for i in 0u64..names.len() {
+                v.button_styled("p$i", names[i], if s.setup.preset == i { on } else { small }, Msg.Preset { n: i })
+            }
+        }
+        draw_shortcuts(s, mut v)
+    }
+    v.col("write", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Writing", head)
+        ui.kit.switch(mut v, "lit", "Paste exactly what I said (skip cleanup)", s.setup.literal, Msg.ToggleLiteral, ui.tokens.Theme.Light)
+        ui.kit.switch(mut v, "keep", "Keep a history on this computer", s.setup.keep_history, Msg.ToggleHistory, ui.tokens.Theme.Light)
+        ui.kit.switch(mut v, "auto", if s.windows { "Start Mochi when I sign in" } else { "Start Mochi when I log in" }, s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
+    }
+    v.col("perf", ui.Box.col(6.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Performance on this computer", head)
+        v.text("dev", "Engine: ${if s.eng.ready { device_label(s.eng.device) } else { "starting" }} · model load ${s.eng.load_ms} ms · language ${s.setup.default_lang}", body)
+        let it = s.last_item.clone()
+        if it.audio_ms > 0 {
+            v.text("last", "Last clip: ${human_secs(it.audio_ms)} audio · VAD ${it.vad_ms} ms · encoder ${it.enc_ms} ms · decoder ${it.dec_ms} ms · release to paste ${it.e2e_ms} ms", body)
+        }
+        v.text("med", "Median release to paste (last 20): ${median_e2e(s.hist, 20)} ms", body)
+        v.text("disk", "Models on disk: ${human_bytes(s.disk_bytes)} in ${s.models}", body)
+        v.text_box("bench", "Full benchmarks with machine specs: docs/METRICS.md in the Mochi repository.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
+    }
+    v.col("about", ui.Box.col(6.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "About", head)
+        v.text_box("a", "Mochi 0.2.0 · Apache-2.0 license · speech recognition by TinyASR packs, run by a Blood engine on this computer.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+    }
+}
+
+priv fn draw_hub(s: AppState, mut v: ui.View<Msg>) {
+    let page = v.style(page_style())
+    let content = v.style(content_style())
+    v.row("hub", ui.Box.row(0.0).with_style(page).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
+        draw_sidebar(s, mut v)
+        v.scroll("main", ui.Box.col(16.0).with_style(content).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
+            v.col("inner", ui.Box.col(16.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+                match s.page {
+                    Page.History => draw_history(s, mut v)
+                    Page.Dictionary => draw_dictionary(s, mut v)
+                    Page.Langs => draw_langs(s, mut v)
+                    Page.Settings => draw_settings(s, mut v)
+                    _ => draw_home(s, mut v)
+                }
+            }
+        }
+    }
+}
+
+pub fn main_draw(s: AppState, mut v: ui.View<Msg>) {
+    if s.onboarding { draw_onboarding(s, mut v) } else { draw_hub(s, mut v) }
+}
+
+pub fn bar_draw(s: AppState, mut v: ui.View<Msg>) {
+    let bar = v.style(bar_style())
+    let txt = v.style(bar_text_style())
+    v.row("bar", ui.Box.row(10.0).with_style(bar).with_size(ui.Sizing.Fill, ui.Sizing.Fill).with_align(ui.Align.Center)) { mut v =>
+        let lively = s.bar == BarPhase.Listening
+        v.canvas("m", ui.Size.new(30.0, 30.0), |mut c, t| { paint_mascot(mut c, t.ns, 0.0, 0.0, 30.0, rice(), blush(), ink(), lively) })
+        if s.bar == BarPhase.Listening {
+            let lv = s.levels.clone()
+            v.canvas("lv", ui.Size.new(104.0, 30.0), |mut c, _| { paint_levels(mut c, lv, 104.0, 30.0, 12, rice(), 4.0) })
+            v.text("hf", if s.hands_free { "Hands-free" } else { "" }, txt)
+        } else if s.bar == BarPhase.Working {
+            v.canvas("w", ui.Size.new(104.0, 30.0), |mut c, t| { paint_dots(mut c, t.ns, 104.0, 30.0, rice()) })
+        } else {
+            v.text("t", s.bar_text, txt)
+        }
+    }
+}
+
+// ---- windows and the loop ----------------------------------------------------------------
+
+priv fn main_spec(visible: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.Standard {
+            initial_size: ui.Size.new(1000.0, 680.0),
+            min: .Some(ui.Size.new(880.0, 600.0)),
+            close: ui.app.ClosePolicy.Ask,
+            visible: visible,
+        },
+        theme: ui.tokens.Theme.Light,
+    }
+}
+
+priv fn bar_spec(at: ui.app.Point, visible: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: ui.app.WindowKind.OverlayHud {
+            size: ui.Size.new(BAR_W, BAR_H),
+            origin: .Some(at),
+            ignores_mouse: true,
+            visible: visible,
+        },
+        theme: ui.tokens.Theme.Dark,
+    }
+}
+
+/// Bottom center of the display under the pointer, just above the taskbar or Dock.
+priv fn bar_origin(dm: ui.DisplayMetrics) -> ui.app.Point {
+    let vis = std.simd.f32x4.to_array(dm.visible)
+    let x = vis[0] + (vis[2] - BAR_W) * 0.5
+    let top_left = (dm.flags & ui.DISPLAY_TOP_LEFT_ORIGIN) != 0u32
+    let y = if top_left { vis[1] + vis[3] - BAR_H - 28.0 } else { vis[1] + 28.0 }
+    ui.app.Point.new(x, y)
+}
+
+priv fn app_loop(dir: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+    let k = Kids { eng: .None, dl: .None }
+    let code = app_run(dir, mut k)
+    kids_close(move k)
+    code
+}
+
+/// 20 ms while something moves (listening, working, downloading, the live setup pages), 50 ms
+/// idle: an idle tick costs about 1.8 ms, so 20 ms kept a core 9% busy. Key events queue in the
+/// hook, so the slow tick only delays noticing a press, by at most 50 ms.
+/// ponytail: polling; wake the loop from the hook thread (Shell.fd or an event) to idle at ~0%.
+priv fn tick_ms(s: AppState) -> i64 {
+    let live = s.holding || s.hands_free || s.bar != BarPhase.Hidden || s.dl.active || s.paste.due_ns > 0
+    let setup = s.onboarding && (s.page == Page.Mic || s.page == Page.Keys || s.page == Page.Try || s.page == Page.Download)
+    let loading = s.eng.alive && !s.eng.ready
+    if live || setup || loading { 20 } else { 50 }
+}
+
+priv fn app_run(dir: str, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+    hook_start() catch { HostError { .. } => () }
+    defer hook_stop()
+    let s = app_from_disk(dir)
+    clear_clips(s)
+    hook_config(s.setup.preset)
+    if !s.onboarding { ensure_engine(mut s, mut k) }
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.set_quit_policy(ui.app.QuitPolicy.Explicit)
+    let at = ui.app.Point.new(200.0, 200.0)
+    let placed = false
+    let opened = false
+    while !r.should_exit() {
+        if s.quit { break }
+        let showing = s.bar != BarPhase.Hidden
+        if showing && !placed {
+            let dm: Option<ui.DisplayMetrics> = .None
+            r.with_window(Win.Bar) { mut w => dm = w.display_at_pointer() }
+            if dm is .Some(m) { at = bar_origin(m) }
+            placed = true
+        }
+        if !showing { placed = false }
+        r.sh.clear()
+        r.sh.window_with(Win.Main, "Mochi", main_spec(s.main_visible))
+        r.sh.on_close(if s.onboarding { Msg.Quit } else { Msg.HideMain })
+        r.sh.window_with(Win.Bar, "Mochi", bar_spec(at, showing && placed))
+        r.sh.every("tick", std.time.millis(tick_ms(s)), Msg.Tick)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(Win.Main) { return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { engine_stop(mut s.eng, mut k.eng); return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let id = r.slot_id(slot)
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        if id == Win.Bar { bar_draw(s, mut lw.session.scene.draft) } else { main_draw(s, mut lw.session.scene.draft) }
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    app_on(mut s, mut k, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => { pump = .Done }
+            }
+        }
+    }
+    if s.holding { mic_stop() }
+    if s.mic_on { mic_stop() }
+    engine_stop(mut s.eng, mut k.eng)
+    0u8
+}
+
+/// One Mochi at a time: a second launch asks the first to show its window, then exits.
+pub fn run_app() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+    let dir = models_dir() ?? "models"
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => () }
+    let got = try std.sys.Fs.try_lock_path(std.path.join(dir, "mochi.lock"))
+    match move got {
+        .Ok(lk) => {
+            match move lk {
+                .Some(held) => {
+                    let code = app_loop(dir)
+                    std.sys.Fs.Lock.release(move held)
+                    code
+                }
+                .None => {
+                    std.sys.Fs.write_atomic(std.path.join(dir, "mochi-show"), std.bytes.of_str("show").view_of()) catch { std.sys.IoError { .. } => () }
+                    0u8
+                }
+            }
+        }
+        .Err(_) => app_loop(dir)
+    }
+}
+
+test "talk keys per platform" {
+    assert talk_label(true, 0) == "Ctrl + Win"
+    assert talk_label(false, 0) == "Control + Option"
+    assert talk_label(true, 2) == "Caps Lock"
+    assert shortcut_rows(true, 0).len() == 5
+}
+
+test "language rows list each code once with a pack" {
+    let rows = lang_rows()
+    let en = 0u64
+    for r in rows {
+        if r.code == "en" { en += 1 }
+        assert r.pack.len() > 0 && r.gz > 0
+    }
+    assert en == 1
+}
+
+test "bar sits above the bottom edge on top-left displays" {
+    let dm = ui.DisplayMetrics {
+        frame: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1080.0]),
+        visible: std.simd.f32x4.from_array([0.0, 0.0, 1920.0, 1040.0]),
+        safe_insets: std.simd.f32x4.from_array([0.0, 0.0, 0.0, 0.0]),
+        aux_top_left_w: 0.0,
+        aux_top_right_w: 0.0,
+        scale: 1.0,
+        flags: ui.DISPLAY_TOP_LEFT_ORIGIN,
+    }
+    let p = bar_origin(dm)
+    assert p.x == (1920.0 - BAR_W) * 0.5
+    assert p.y == 1040.0 - BAR_H - 28.0
+}

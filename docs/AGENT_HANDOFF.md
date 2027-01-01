@@ -22,9 +22,12 @@ Build Mochi: a local-first, open-source Wispr Flow alternative. The shipping app
 - Product docs in `docs/`
 - Avatar: `assets/avatar/mochi.json`
 - License: Apache-2.0 (`LICENSE`, `NOTICE`)
-- Setup app: `app/` (`mochi catalog`, `mochi fetch`, `mochi helpers`, setup window)
-- Windows dictation: WASAPI mic, Ctrl+Win hold-to-talk, overlay, clipboard paste
-- Rewrite P0, hub GUI, maroon/off-white theme
+- App: `app/` (onboarding that downloads models and lets you try dictation, then the hub; CLI `catalog`, `fetch`, `helpers`, `try`, `status`)
+- Windows dictation: WASAPI mic, Ctrl+Win / Right Ctrl / Caps Lock hold-to-talk, floating bar, clipboard paste and restore
+- Resident engine: `mochi-engine serve`, driven by `app/engine_client.blood`
+- Rewrite P0, anko/rice theme, history and time-saved stats
+- Packaging: `scripts/package-windows.ps1` (installer + zip), `scripts/package-macos.sh` (DMG); site in `site/`
+- Benchmarks: `scripts/bench.py`, results in `bench/results/`; plan in [ROADMAP.md](ROADMAP.md)
 - Mac sources, `scripts/mac-build.sh`, `docs/MAC.md`
 - Download docs, CONTRIBUTING, SECURITY, CI workflows
 
@@ -51,6 +54,7 @@ C:\Program Files\LLVM\bin
 6. After every performance change, append a row to `docs/METRICS.md` with the full machine spec, command, and raw numbers. Attach a screenshot of the system and of RAM use when the measurement is local.
 7. Reuse `assets/avatar/mochi.json`. Do not generate a second mascot.
 8. Develop in `engine/` and `app/`. Do not keep developing in `tinyasr.blood/`.
+9. `main` is protected. Work on a branch, push it, and open a pull request ([CONTRIBUTING.md](../CONTRIBUTING.md)). Never push to `main` or create, move, or delete `v*` tags: a tag publishes a release.
 
 ## Commands
 
@@ -99,6 +103,7 @@ The Mac sources are already in the tree. Build once, then run and debug. See [MA
 - Packs with LSTM, `lang_dec`, conv2, or TDT use the CPU decoder.
 - Record wall clock, peak RAM, and the Mac model, chip, RAM, macOS, Blood, and Clang in [METRICS.md](METRICS.md).
 - Do not claim a speed win unless the ledger has the new Mac numbers.
+- On a physical Mac, run the release check in [MAC.md](MAC.md) and record the demo film's Mac footage ([film/README.md](../film/README.md)).
 
 ## Current engine status
 
@@ -112,7 +117,7 @@ Language setup lives in `app/`. The catalog lists all 38 census packs. `mochi fe
 
 Windows dictation is in `app/`. WASAPI captures 16 kHz mono (`micprobe`, METRICS L57–L58). Hold Ctrl+Win to record, release to transcribe and paste. Rewrite P0 drops fillers, applies spoken punctuation, Backtrack, lists, dictionary, and snippets. `dictate-file fixtures/en.wav` matches the English oracle after rewrite (METRICS L62). The hub is the default window after setup (METRICS L64, L68).
 
-Mac sources are in `app/mac_input.m` and `app/metal_bridge.m`. CI builds the Apple Silicon tarball. The teammate can also build with `scripts/mac-build.sh` and debug with `scripts/mac-debug.sh`.
+Mac sources are in `app/mac_input.m` and `app/metal_bridge.m`. CI builds the Apple Silicon DMG, and every release attaches it. The teammate can also build with `scripts/mac-build.sh` and debug with `scripts/mac-debug.sh`.
 
 Still open: Metal GPU decoder LSTM, `lang_dec`, and TDT; Metal Zapformer; live spoken-utterance latency.
 

@@ -1,0 +1,134 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      font-family: "Inter", sans-serif;
+    }
+    #end-ground {
+      position: absolute;
+      inset: 0;
+      background: var(--rice, #fbf7f0);
+    }
+    /* the Home page's own white, carried over from the dive in private.html */
+    #end-white {
+      position: absolute;
+      inset: 0;
+      background: #fff;
+    }
+    #end-mascot {
+      position: absolute;
+      left: 845px;
+      top: 196px;
+      width: 230px;
+      height: 230px;
+      transform-origin: 50% 85%;
+    }
+    #end-mascot svg {
+      display: block;
+      width: 230px;
+      height: 230px;
+    }
+    .end-line {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      text-align: center;
+      white-space: nowrap;
+    }
+    #end-word {
+      display: inline-block;
+    }
+    #end-wordline {
+      top: 428px;
+      height: 160px;
+      font-weight: 900;
+      font-size: 150px;
+      line-height: 160px;
+      letter-spacing: -0.03em;
+      color: var(--ink, #1c1417);
+    }
+    #end-what {
+      top: 608px;
+      height: 56px;
+      font-weight: 700;
+      font-size: 44px;
+      line-height: 56px;
+      color: var(--ink-soft, #5e5257);
+    }
+    #end-where {
+      top: 676px;
+      height: 48px;
+      font-weight: 700;
+      font-size: 36px;
+      line-height: 48px;
+      color: var(--anko, #7a1f2b);
+    }
+    #end-note {
+      top: 898px;
+      height: 36px;
+      font-weight: 400;
+      font-size: 28px;
+      line-height: 36px;
+      color: var(--ink-faint, #8c8286);
+    }
+  </style>
+  <div
+    id="root"
+    data-composition-id="end"
+    data-width="1920"
+    data-height="1080"
+    data-composition-variables='[{"id":"end-note","type":"string","label":"How it was recorded (the small line)","default":"Recorded on a Core i5 laptop. Text-to-speech voice, scripted keys, sped-up setup."}]'
+  >
+    <div id="end-ground"></div>
+    <div id="end-white"></div>
+    <!-- assets/avatar/mochi.svg, the dark variant, inlined -->
+    <div id="end-mascot">
+      <svg viewBox="0 0 100 100" role="img" aria-label="Mochi">
+        <path d="M56 36C56 24 66 14 80 12C83 11.5 85 13 84 16C80 28 72 38 60 40C58 40 56 39 56 36Z" fill="#5C1520" />
+        <path d="M50 30C71 30 88 46 88 66C88 80 76 86 62 86L38 86C24 86 12 80 12 66C12 46 29 30 50 30Z" fill="#7A1F2B" />
+        <rect x="38.6" y="50.4" width="4.8" height="13.2" rx="2.4" fill="#FBF7F0" />
+        <rect x="56.6" y="50.4" width="4.8" height="13.2" rx="2.4" fill="#FBF7F0" />
+      </svg>
+    </div>
+    <div id="end-wordline" class="end-line"><span id="end-word">Mochi</span></div>
+    <div id="end-what" class="end-line">Private dictation for Windows and Mac</div>
+    <div id="end-where" class="end-line">Free and open source · github.com/hatif03/mochi</div>
+    <div id="end-note" class="end-line" data-var-text="end-note">Recorded on a Core i5 laptop. Text-to-speech voice, scripted keys, sped-up setup.</div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // White page to rice ground.
+      tl.fromTo("#end-white", { opacity: 1 }, { opacity: 0, duration: 0.45, ease: "power2.inOut" }, 0);
+
+      // The mascot lands with a little give; its opacity never bounces.
+      tl.fromTo("#end-mascot", { scale: 0.55, y: 30 }, { scale: 1, y: 0, duration: 0.8, ease: "elastic.out(1, 0.6)" }, 0.2);
+      tl.fromTo("#end-mascot", { opacity: 0 }, { opacity: 1, duration: 0.2, ease: "power1.out" }, 0.2);
+
+      tl.fromTo(
+        "#end-word",
+        { clipPath: "inset(0% 100% 0% 0%)" },
+        { clipPath: "inset(0% 0% 0% 0%)", duration: 0.45, ease: "power3.out" },
+        0.5,
+      );
+      [
+        ["#end-what", 0.9],
+        ["#end-where", 1.1],
+        ["#end-note", 1.3],
+      ].forEach(([sel, t]) =>
+        tl.fromTo(
+          sel,
+          { opacity: 0, filter: "blur(8px)" },
+          { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power2.out" },
+          t,
+        ),
+      );
+
+      window.__timelines["end"] = tl;
+    })();
+  </script>
+</template>

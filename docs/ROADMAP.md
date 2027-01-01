@@ -1,0 +1,95 @@
+# Architecture review and plan
+
+Date: 2027-01-01. Every number here has an ID in [METRICS.md](METRICS.md): `L` rows were measured on the HP laptop (i5-1235U), `V` rows on GitHub's runner VMs.
+
+## How Mochi works now
+
+```
+Mochi app (Blood, ui)                                   mochi-engine serve (Blood)
+  talk key hook (win_input.c / mac_input.m)
+  mic: WASAPI / AVAudioEngine, polled every tick
+  release -> 16 kHz WAV in models/ ----- "T clip.wav" --> VAD -> encoder -> decoder
+                                   <---- JSON reply ----- (Metal encoder on Apple Silicon)
+  rewrite (fillers, spoken punctuation, backtrack, lists, dictionary)
+  paste, clipboard restored after a per-app delay
+  history + stats JSON in models/
+```
+
+- One app process with two windows: the main window (onboarding, then the hub) and the floating bar.
+- One resident engine child per language pack, started once and fed one line per clip. The pipe costs about 2 ms per clip (L74).
+- Onboarding downloads run as a child, `Mochi fetch PACK --progress`, streaming `progress` lines (L76, L77).
+- Packaging: a GUI-subsystem `Mochi.exe` with an icon, a per-user Inno Setup installer and a portable zip; `Mochi.app` in a DMG with an ad-hoc signature.
+
+## Where the time goes
+
+| Machine | Clip | Total | Encoder | Decoder | Source |
+| --- | --- | ---: | ---: | ---: | --- |
+| Laptop, CPU | en 5.4 s | 976–1105 ms | 679–720 | 255–314 | L71, L72 |
+| Windows VM, CPU | en 5.4 s | 651 ms | 524 | 109 | V1 |
+| Mac VM, Metal encoder | en 5.4 s | 318 ms | 43 | 238 | V3 |
+| Mac VM, `--cpu` | en 5.4 s | 1253 ms | 989 | 256 | V4 |
+| Laptop, CPU | ja 5.6 s | 1753–1876 ms | 1327–1413 | 428–447 | L71, L72 |
+
+On Windows the CPU encoder is 49–88% of each clip. On a Mac, Metal takes the encoder down 23–47×, and the CPU decoder becomes the bottleneck. Memory is the other cost: the engine peaks at 292–359 MB on Windows (L73) for packs that are 36–48 MB on disk. INT4/INT8 weights are expanded to f32 when a pack loads.
+
+## The plan, in order
+
+Each item says what to change, why (with evidence), and how we will know it worked. "Unmeasured" means the effect is an estimate until a ledger row says otherwise.
+
+### P0: speed you can feel, memory, reliability
+
+1. **Stream audio into the engine while the key is held.** Today the app waits for release, writes a WAV, and only then does the engine start VAD and encoding, so the whole clip is processed after you let go. That wait grows faster than the speech: 1.3 s after a 5 s sentence, 7.0 s after a 22 s paragraph on the laptop (L88), and a scripted 10.6 s dictation pasted 3.5 s after release (L91). The engine already has a live session (`engine/live.blood`: 40 ms frames, a re-decode every 0.32 s). Send PCM frames over the pipe during the hold and finalize on release. Release-to-text should shrink toward the final decode, and no audio file is written. Measure: live release-to-paste on 10 real dictations per machine (the app already records `e2e_ms` for each one).
+2. **Measure release-to-paste with a human.** Scripted runs give 1987 ms for 7.7 s of speech and 3.5 s for 10.6 s (L90, L91), but the hook ignores injected keys in the shipping build, so the live number needs real presses: 10 dictations on the laptop, and on a real Mac when one is available. Record the Home median. Until then, do not claim a release-to-paste number (README rule).
+3. **Keep weights quantized in memory.** Dequantize inside the dot kernels instead of at load (f32 accumulate over INT8 with AVX2; INT8×INT8 with AVX-VNNI, which the i5-1235U has). Expected: engine memory falls from 292–359 MB toward the on-disk size, and matmuls get faster because they are bandwidth-bound (unmeasured). Target G3: under 200 MiB with one pack loaded.
+4. **Decoder speed (now the Mac bottleneck).** 238–763 ms on the Mac VM (V3). Options in order of cost: SIMD in the joiner and prediction network (the same `dot8` change took the English clip from 3.7 s to 1.6 s, L69); caching prediction-network outputs per token; measuring greedy against beam-4 for accuracy; a Metal decoder (ARCHITECTURE lists the missing LSTM, `lang_dec` and TDT pieces).
+5. **Find the voice-dependent encoder cost.** The same sentence takes 4.0 s in the encoder in one text-to-speech voice and 1.7 s in another, at about the same length, and dither doesn't change it (L89). Until that's understood, don't quote a per-second cost from one clip.
+6. **Metal for Zapformer packs.** Japanese runs on the CPU even on a Mac (V5: 1.9–3.2 s against about 0.3–0.8 s for Metal packs). Port `zapformer.blood` to Metal kernels next to the Zipformer2 ones.
+7. **Windows GPU.** Iris Xe and discrete GPUs sit idle. Port the Metal encoder kernels to D3D12 compute or Vulkan (`abi` can emit HLSL headers from Blood structs), with `--cpu` kept as the numeric check (max abs diff under 0.01). Measure on the laptop's Iris Xe and on one discrete GPU.
+8. **Idle CPU to near zero.** The adaptive tick took idle from 8.9% to 4.1% of one core (L85, L86). The remaining cost is polling: wake the ui loop from the hook thread (`Shell.fd` on a socket pair, or an event the Windows host can wait on) and drop the idle timer to about 1 s. Target: under 0.5%.
+9. **Downloads that survive a dropped connection.** Chunks are 4 MiB ranges but are held in memory until the end. Write them to `NAME.part`, resume from the file size, and check the SHA-256 that Hugging Face publishes for each LFS file before the pack goes live.
+
+### P1: the rest of the Flow loop
+
+10. **Auto language.** The engine has tinylid restricted to installed packs (L38–L43), but the new app only uses the default language. Add "Auto" to Languages: run lid on the first second of speech and switch the resident pack when needed (in-pack switches are one `L` line; cross-pack switches need a reload: load is 0.26–0.64 s on the laptop, L71).
+11. **Per-app style.** The paste path already knows the target app (it picks the clipboard-restore delay from it). Add styles: email gets full punctuation and capitals, chat stays casual, code editors and terminals get literal text.
+12. **Refuse secure fields.** Do not listen or paste when focus is a password field: UI Automation `IsPassword` on Windows, `IsSecureEventInputEnabled()` on macOS. Show "Mochi doesn't type into password fields" in the bar.
+13. **Full clipboard restore.** Only text is saved and restored today, so an image or rich text on the clipboard is lost after a dictation. Save every format (`EnumClipboardFormats` on Windows, all `NSPasteboardItem` types on macOS), or skip the restore when the clipboard isn't plain text.
+14. **Learn from corrections.** Offer "Add to dictionary" on History items, so a misheard name is fixed once.
+15. **Command mode** (select text, say "make this friendlier"). This needs a language model. Only consider it with a local model that runs in Blood, so no text leaves the computer.
+
+### P2: distribution
+
+16. **Code signing.** SmartScreen and Gatekeeper warnings are the biggest first-run friction. Windows: an OV certificate or Azure Trusted Signing. macOS: a Developer ID plus notarization. Both need an account and a budget: the maintainer's decision.
+17. **Updates.** An opt-in "check for updates" against GitHub Releases. It is a network call, so it has to be a visible setting and documented in Privacy.
+18. **Linux app.** The platform code is two small files per OS (`win_input.c` and `win_bridge.c`; `mac_input.m` and `metal_bridge.m`), so Linux needs two more: the hotkey (the XDG GlobalShortcuts portal on Wayland, evdev as a fallback), PipeWire capture, and paste through wl-clipboard plus uinput.
+19. **In-app benchmark.** Settings → Performance → "Run a benchmark" on a bundled 5 s clip, with a button that copies the Markdown machine record. No network. This is how we get numbers from GPU PCs and real Macs without asking users to install Python.
+
+## Keys per platform
+
+| Action | Windows | Mac | Why |
+| --- | --- | --- | --- |
+| Hold to talk | `Ctrl`+`Win` (default), Right `Ctrl`, `Caps Lock` | `Control`+`Option` (default), `fn`, Right `Command` | Flow's defaults are `Ctrl`+`Win` and `fn`; single-key presets for one-handed use |
+| Hands-free | talk key + `Space` | talk key + `Space` | same gesture on both |
+| Cancel | `Esc` while listening | `Esc` | swallowed only while listening |
+| Paste last | `Alt`+`Shift`+`Z` | `Control`+`Command`+`V` | Flow's bindings, so switching costs nothing |
+| Copy last | `Alt`+`Shift`+`X` | `Control`+`Command`+`C` | same |
+
+Conflict not handled yet: Wispr Flow also defaults to `Ctrl`+`Win` on Windows, so with both running one press starts both. Onboarding could look for a running Flow and suggest Right `Ctrl`.
+
+Conflicts handled: on Windows, Start opening after a lone `Ctrl`+`Win` is masked with a neutral key (VK 0xE8). Any other key during the hold cancels quietly, so `Ctrl`+`Win`+`D` still works. `Caps Lock` is swallowed so it doesn't toggle. Decision open: `Control`+`Option` is VoiceOver's modifier on macOS, so VoiceOver users collide with the default. Flow defaults to `fn` (Globe), which needs Input Monitoring and the "Press Globe to: Do Nothing" setting. Switching the Mac default to `fn` is the maintainer's call.
+
+## Metrics we keep
+
+| What | Where | Who sees it |
+| --- | --- | --- |
+| Per dictation: words, audio, VAD / encoder / decoder ms, release-to-paste ms, device | `models/mochi-history.json` | the user (History), never sent anywhere |
+| Totals: words, time saved (words × 60/52 − speaking − waiting), speaking WPM, median release-to-paste | `models/mochi-stats.json`, Home | the user |
+| Engine speed and memory per language, with the machine record | `scripts/bench.py` → `bench/results/` | the repo |
+| Windows VM, Mac VM (Metal and CPU) | bench workflow job summary → `bench/results/ci/` | the repo, labeled VM |
+| Every claim | [METRICS.md](METRICS.md) with machine, command and raw numbers | the repo |
+
+## Known issues
+
+- The Windows hotkey has not been pressed by a human since the rewrite: the hook ignores injected input, so automated tests skip it.
+- The Mac build is built and smoke-tested on CI only; permissions, the event tap and paste have not been tried on a physical Mac.
+- The packaged Windows `Mochi.exe` is a GUI program, so its CLI prints only when output is piped or redirected (`Mochi.exe status | more`).

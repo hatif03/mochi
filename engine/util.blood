@@ -17,3 +17,46 @@ pub fn put_f32s(mut b: Vec<u8>, v: [f32]) {
     }
 }
 
+
+/// Dot product of `a[ao..ao+n]` and `b[bo..bo+n]`: four 8-lane FMA accumulators, then a scalar tail.
+/// The sum order differs from a plain loop, so results can move in the last bits (checked against
+/// the TinyASR oracles in fixtures/oracle).
+pub fn dot8(a: [f32], ao: u64, b: [f32], bo: u64, n: u64) -> f32 {
+    let s0 = std.simd.f32x8.splat(0.0)
+    let s1 = std.simd.f32x8.splat(0.0)
+    let s2 = std.simd.f32x8.splat(0.0)
+    let s3 = std.simd.f32x8.splat(0.0)
+    let i: u64 = 0
+    while i + 32 <= n {
+        s0 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(a, ao + i), std.simd.f32x8.load_slice(b, bo + i), s0)
+        s1 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(a, ao + i + 8), std.simd.f32x8.load_slice(b, bo + i + 8), s1)
+        s2 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(a, ao + i + 16), std.simd.f32x8.load_slice(b, bo + i + 16), s2)
+        s3 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(a, ao + i + 24), std.simd.f32x8.load_slice(b, bo + i + 24), s3)
+        i += 32
+    }
+    while i + 8 <= n {
+        s0 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(a, ao + i), std.simd.f32x8.load_slice(b, bo + i), s0)
+        i += 8
+    }
+    let s = std.simd.f32x8.add(std.simd.f32x8.add(s0, s1), std.simd.f32x8.add(s2, s3))
+    let acc = std.simd.f32x8.reduce_add(s)
+    while i < n {
+        acc += a[ao + i] * b[bo + i]
+        i += 1
+    }
+    acc
+}
+
+test "dot8 matches a plain dot product" {
+    let a: Vec<f32> = []
+    let b: Vec<f32> = []
+    for i in 0u64..77 {
+        a.push((i % 7).to_f32() * 0.25 - 0.5)
+        b.push((i % 5).to_f32() * 0.5 - 1.0)
+    }
+    let want: f32 = 0.0
+    for i in 0u64..70 { want += a[i + 3] * b[i + 7] }
+    let got = dot8(a, 3, b, 7, 70)
+    assert std.f32.abs(got - want) < 0.0001
+    assert dot8(a, 0, b, 0, 0) == 0.0
+}

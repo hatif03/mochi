@@ -1,0 +1,203 @@
+/// The resident engine: one `mochi-engine serve` child per pack. The app writes `T FILE.wav` or
+/// `L CODE` lines to its stdin and reads one JSON line back per request, so a pack loads once
+/// per session instead of once per dictation. The child handle is linear, so the caller owns
+/// it (`kid`) and `Engine` only keeps plain state.
+namespace mochi
+
+@derive(std.Json)
+pub struct ServeReply {
+    pub ok: bool = true
+    pub text: str = ""
+    pub lang: str = ""
+    pub audio_ms: u64 = 0
+    pub vad_ms: u64 = 0
+    pub enc_ms: u64 = 0
+    pub dec_ms: u64 = 0
+    pub total_ms: u64 = 0
+    pub load_ms: u64 = 0
+    pub words: u64 = 0
+    pub device: str = ""
+    pub error: str = ""
+}
+
+pub struct Engine {
+    /// A child is running (the caller's `kid` holds it).
+    pub alive: bool = false
+    pub pack: str = ""
+    pub lang: str = ""
+    /// The first line (the load report) has arrived.
+    pub ready: bool = false
+    pub load_ms: u64 = 0
+    pub device: str = ""
+    pub error: str = ""
+    /// Transcriptions ("T") and language switches ("L") sent but not answered yet, in order.
+    pub queue: Vec<str> = []
+    pub pending: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn Engine.busy(e: Engine) -> bool { e.queue.len() > 0 }
+
+/// Put `c` in `slot`, ending whatever child was there before.
+pub fn put_child(mut slot: Option<std.sys.IoChild>, move c: std.sys.IoChild) needs { std.sys.Process } {
+    let old = std.mem.replace(mut slot, .Some(c))
+    if move old is .Some(x) { std.sys.IoChild.abort(move x) }
+}
+
+/// End the child in `slot`, if any.
+pub fn end_child(mut slot: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let old = std.mem.replace(mut slot, .None)
+    if move old is .Some(x) { std.sys.IoChild.abort(move x) }
+}
+
+/// Start (or restart) the engine on the pack that holds `lang`.
+pub fn engine_start(mut e: Engine, mut kid: Option<std.sys.IoChild>, models: str, lang: str) needs { HostIo, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    engine_stop(mut e, mut kid)
+    e.error = ""
+    let pack = resolve_pack(lang) ?? ""
+    if pack.len() == 0 { e.error = "No pack for $lang"; return }
+    let exe = engine_path() ?? ""
+    if exe.len() == 0 { e.error = "Cannot find mochi-engine"; return }
+    let cmd = std.sys.command(exe)
+    cmd.args.push("serve")
+    cmd.args.push(std.path.join(models, pack_file_name(pack)))
+    cmd.args.push("--vad")
+    cmd.args.push(std.path.join(models, "silero_vad.onnx"))
+    cmd.args.push("--lang")
+    cmd.args.push(lang.clone())
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = std.sys.Stream.Null
+    // No console window for the engine when Mochi itself has none.
+    opts.detached = true
+    let child = std.sys.spawn_io(cmd, opts) catch {
+        std.sys.IoError { path: p, .. } => { e.error = "Cannot start the engine at $p"; return }
+    }
+    put_child(mut kid, move child)
+    e.alive = true
+    e.pack = pack
+    e.lang = lang.clone()
+    e.ready = false
+    e.load_ms = 0
+    e.queue.clear()
+    e.pending.clear()
+}
+
+pub fn engine_stop(mut e: Engine, mut kid: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    let cur = std.mem.replace(mut kid, .None)
+    if move cur is .Some(c) {
+        c.write_all(std.bytes.of_str("Q\n").view_of()) catch { std.sys.IoError { .. } => () }
+        std.sys.IoChild.abort(move c)
+    }
+    e.alive = false
+    e.ready = false
+    e.queue.clear()
+    e.pending.clear()
+}
+
+priv fn engine_write(mut kid: Option<std.sys.IoChild>, line: str) -> bool needs { std.sys.Process } {
+    let cur = std.mem.replace(mut kid, .None)
+    if move cur is .Some(c) {
+        let ok = true
+        c.write_all(std.bytes.of_str("$line\n").view_of()) catch { std.sys.IoError { .. } => { ok = false } }
+        put_child(mut kid, move c)
+        return ok
+    }
+    false
+}
+
+/// Queue a transcription. The engine reads it after loading, so this works while it starts.
+pub fn engine_transcribe(mut e: Engine, mut kid: Option<std.sys.IoChild>, wav: str) -> bool needs { std.sys.Process } {
+    if !engine_write(mut kid, "T $wav") { return false }
+    e.queue.push("T")
+    true
+}
+
+/// Switch language inside the loaded pack. Callers restart the engine for another pack.
+pub fn engine_switch(mut e: Engine, mut kid: Option<std.sys.IoChild>, lang: str) -> bool needs { std.sys.Process } {
+    if !engine_write(mut kid, "L $lang") { return false }
+    e.queue.push("L")
+    e.lang = lang.clone()
+    true
+}
+
+/// The first complete line in `buf`, removed from it.
+pub fn take_line(mut buf: std.bytes.Bytes) -> Option<str> {
+    let b = buf.view_of()
+    for i in 0u64..b.len() {
+        if b[i] == 10u8 {
+            let line = std.text.from_utf8_lossy(b[0..i])
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(b[i + 1..b.len()])
+            buf = move rest
+            return .Some(line.trim().clone())
+        }
+    }
+    .None
+}
+
+/// Read from the child in `kid` without waiting into `into`. False once it has exited.
+pub fn child_read(mut kid: Option<std.sys.IoChild>, mut into: std.bytes.Bytes) -> bool needs { std.sys.Process } {
+    let cur = std.mem.replace(mut kid, .None)
+    if move cur is .Some(c) {
+        let alive = true
+        let n = c.read_stdout_within(mut into, 0) catch {
+            std.sys.IoError { kind: k, .. } => {
+                if k != std.sys.IoKind.TimedOut && k != std.sys.IoKind.WouldBlock { alive = false }
+                1u64
+            }
+        }
+        if n == 0 { alive = false }
+        if alive { put_child(mut kid, move c) } else { std.sys.IoChild.abort(move c) }
+        return alive
+    }
+    false
+}
+
+/// Read what the engine printed without waiting. Returns a finished transcription, if one
+/// arrived; load reports and language switches update `e` and return `.None`.
+pub fn engine_poll(mut e: Engine, mut kid: Option<std.sys.IoChild>) -> Option<ServeReply> needs { std.sys.Process } {
+    if e.alive && !child_read(mut kid, mut e.pending) {
+        e.alive = false
+        e.ready = false
+        if e.error.len() == 0 { e.error = "The engine stopped" }
+    }
+    loop {
+        let .Some(line) = take_line(mut e.pending) else { return .None }
+        if line.len() == 0 { continue }
+        let r = std.json.decode<ServeReply>(line) catch { std.json.Bad { .. } => continue }
+        if !e.ready {
+            e.ready = true
+            e.load_ms = r.load_ms
+            e.device = r.device.clone()
+            if !r.ok {
+                e.error = r.error.clone()
+                engine_stop(mut e, mut kid)
+                return .None
+            }
+            continue
+        }
+        let kind = if e.queue.len() > 0 { e.queue[0].clone() } else { "T" }
+        if e.queue.len() > 0 { e.queue = e.queue.slice(1, e.queue.len()) }
+        if kind == "L" {
+            if !r.ok { e.error = r.error.clone() }
+            continue
+        }
+        return .Some(r)
+    }
+}
+
+test "take_line splits on newlines and keeps the rest" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"ok\":true}\npart")
+    assert take_line(mut b) == .Some("{\"ok\":true}")
+    assert take_line(mut b) == .None
+    b.push_str("ial\n")
+    assert take_line(mut b) == .Some("partial")
+}
+
+test "serve replies decode with defaults" {
+    let r = std.json.decode<ServeReply>("{\"ok\":true,\"text\":\"hi\",\"audio_ms\":900,\"total_ms\":300}") catch { std.json.Bad { .. } => ServeReply { ok: false } }
+    assert r.ok
+    assert r.text == "hi"
+    assert r.audio_ms == 900
+    assert r.device == ""
+}

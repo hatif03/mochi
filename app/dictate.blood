@@ -1,7 +1,7 @@
 /// Windows hold-to-talk: Ctrl+Win records, release transcribes with the engine, then paste.
 namespace mochi
 
-pub fn engine_path() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+pub fn engine_path() -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let parent = exe_dir()
     if parent.len() > 0 {
         let win = std.path.join(parent, "mochi-engine.exe")
@@ -18,7 +18,7 @@ pub fn engine_path() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.Io
     "../engine/mochi-engine.exe"
 }
 
-pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
+pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
     let pack = resolve_pack(lang) ?? ""
     if pack.len() == 0 { fail HostError { message: "no pack for $lang" } }
     let model = std.path.join(dir, pack_file_name(pack))
@@ -38,7 +38,7 @@ pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { std.sys.Fs, 
     out.stdout
 }
 
-pub fn para_text(dir: str, text: str, lang: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
+pub fn para_text(dir: str, text: str, lang: str) -> str needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
     if std.text.char_count(text) < 300 { return text.clone() }
     let model = std.path.join(dir, "tinypar.tpar")
     if !std.sys.Fs.exists(model)? { return text.clone() }
@@ -57,7 +57,7 @@ pub fn para_text(dir: str, text: str, lang: str) -> str needs { std.sys.Fs, std.
     out.stdout.trim().clone()
 }
 
-pub fn finish_text(dir: str, raw: str, lang: str, literal: bool) -> RewriteOut needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
+pub fn finish_text(dir: str, raw: str, lang: str, literal: bool) -> RewriteOut needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
     let doc = load_dict(dir)?
     let rewritten = rewrite_text(raw, doc, literal)
     if literal { return rewritten }

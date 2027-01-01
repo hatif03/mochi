@@ -1,7 +1,7 @@
 namespace mochi
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi                         home window after setup, else language setup\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers                 download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE      download helpers plus that pack\n  mochi setup                   language setup window\n  mochi hub                     home window\n  mochi dictate                 overlay: hold the talk shortcut, release to paste\n  mochi dictate-cli             same loop in the terminal\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
+    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
     2
 }
 
@@ -10,11 +10,11 @@ priv fn cmd_catalog() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     0
 }
 
-priv fn cmd_status() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn cmd_status() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
     let helpers = helpers_ready(dir)?
-    let out = "models: $dir\nhelpers: $helpers\ndefault: ${doc.default_lang}\nauto: ${doc.auto}\npinned: ${doc.pinned}\nresident: ${doc.resident}\nlangs: "
+    let out = "models: $dir\nhelpers: $helpers\ndefault: ${doc.default_lang}\npreset: ${doc.preset}\nonboarded: ${doc.onboarded}\nliteral: ${doc.literal}\nlangs: "
     for i in 0..doc.langs.len() {
         if i > 0 { out.push(",") }
         out.push(doc.langs[i])
@@ -24,31 +24,109 @@ priv fn cmd_status() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fail
     0
 }
 
-priv fn cmd_helpers() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
-    let dir = models_dir()?
+/// `--progress` and `--models DIR` after the positional arguments.
+priv struct FetchFlags {
+    progress: bool = false
+    models: str = ""
+}
+
+priv fn fetch_flags(a: [str], from: u64) -> FetchFlags {
+    let f = FetchFlags {}
+    let k = from
+    while k < a.len() {
+        if a[k] == "--progress" { f.progress = true }
+        else if a[k] == "--models" && k + 1 < a.len() {
+            f.models = a[k + 1].clone()
+            k += 1
+        }
+        k += 1
+    }
+    f
+}
+
+priv fn flag_dir(f: FetchFlags) -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    if f.models.len() > 0 { return f.models.clone() }
+    models_dir()?
+}
+
+priv fn cmd_helpers(a: [str]) -> u8 needs { HostIo, http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+    let f = fetch_flags(a, 1)
+    let dir = flag_dir(f)?
     let t0 = std.perf.now_ns()
-    let n = fetch_helpers(dir)?
+    let n = fetch_helpers(dir, f.progress)?
     let ms = (std.perf.now_ns() - t0) / 1000000
+    if f.progress { std.sys.Stdio.write_out(std.bytes.of_str("ok\n"))?; return 0 }
     std.sys.Stdio.write_out(std.bytes.of_str("helpers ready in $dir; wrote $n bytes in ${ms} ms\n"))?
     0
 }
 
-priv fn cmd_fetch(arg: str) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+priv fn cmd_fetch(a: [str]) -> u8 needs { HostIo, http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+    let arg = a[1]
+    let f = fetch_flags(a, 2)
     let pack = resolve_pack(arg) ?? ""
     if pack.len() == 0 {
+        if f.progress { std.sys.Stdio.write_out(std.bytes.of_str("error unknown pack or language $arg\n"))? }
         std.sys.Stdio.eprintln("unknown pack or language $arg")
         return 2
     }
-    let dir = models_dir()?
+    let dir = flag_dir(f)?
     let t0 = std.perf.now_ns()
-    let n = fetch_pack(dir, pack)?
+    let n = fetch_pack(dir, pack, f.progress)?
     let ms = (std.perf.now_ns() - t0) / 1000000
     let doc = refresh_setup(dir)?
     note_added(mut doc, if pack_for_code_in(pack, arg) { arg.clone() } else { first_code(pack) })
     doc.langs = disk_langs(dir)?
     save_setup(dir, doc)?
+    if f.progress { std.sys.Stdio.write_out(std.bytes.of_str("ok\n"))?; return 0 }
     std.sys.Stdio.write_out(std.bytes.of_str("pack $pack ready in $dir; wrote $n bytes in ${ms} ms\n"))?
     0
+}
+
+/// try FILE.wav: one clip through the same resident-engine path the app uses, twice (the first
+/// includes loading the pack), then the cleanup step. Prints the serve replies and timings.
+priv fn cmd_try(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { HostError, std.sys.IoError } {
+    let dir = models_dir()?
+    let doc = refresh_setup(dir)?
+    let full = std.path.normalize(wav)
+    let e = Engine {}
+    let kid: Option<std.sys.IoChild> = .None
+    let t0 = std.perf.now_ns()
+    engine_start(mut e, mut kid, dir, doc.default_lang)
+    let out = ""
+    for round in 0u64..2 {
+        let t1 = std.perf.now_ns()
+        if !engine_transcribe(mut e, mut kid, full) { out.push("error: ${e.error}\n"); break }
+        let got: Option<ServeReply> = .None
+        while std.perf.now_ns() - t1 < 60000000000u64 {
+            let r = engine_poll(mut e, mut kid)
+            if r is .Some(x) { got = .Some(x); break }
+            if !e.alive { break }
+            std.time.sleep(std.time.millis(2))
+        }
+        let wall = (std.perf.now_ns() - t1) / 1000000
+        if got is .Some(r) {
+            let done = finish_text(dir, r.text.trim(), doc.default_lang, doc.literal) catch {
+                HostError { .. } => RewriteOut { raw: r.text.clone(), text: r.text.clone() }
+                std.sys.IoError { .. } => RewriteOut { raw: r.text.clone(), text: r.text.clone() }
+            }
+            out.push("${if round == 0 { "cold" } else { "warm" }}: wall ${wall} ms, engine ${r.total_ms} ms (vad ${r.vad_ms}, enc ${r.enc_ms}, dec ${r.dec_ms}), audio ${r.audio_ms} ms, load ${e.load_ms} ms, device ${e.device}\n")
+            if round == 1 { out.push("raw: ${done.raw}\ntext: ${done.text}\n") }
+        } else {
+            out.push("no reply: ${e.error}\n")
+            break
+        }
+    }
+    out.push("total ${(std.perf.now_ns() - t0) / 1000000} ms\n")
+    engine_stop(mut e, mut kid)
+    if move kid is .Some(c) { std.sys.IoChild.abort(move c) }
+    std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    0
+}
+
+/// In `--progress` mode the app reads stdout, so failures go there as `error MESSAGE` too.
+priv fn progress_mode(a: [str]) -> bool {
+    for x in a { if x == "--progress" { return true } }
+    false
 }
 
 priv fn pack_for_code_in(pack: str, code: str) -> bool {
@@ -67,44 +145,21 @@ priv fn first_code(pack: str) -> str {
     ""
 }
 
-priv fn run_ui() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, ui.WindowHost } fails { std.sys.IoError } {
-    let dir = models_dir()?
-    let state = setup_from_disk(dir)?
-    ui.app.run("Mochi setup", 760.0, 680.0, state, setup_draw, setup_on)
-}
-
-priv fn run_home() -> u8 needs { http.Client, HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } fails { HostError, std.sys.IoError } {
-    let dir = models_dir()?
-    let doc = refresh_setup(dir)?
-    if doc.langs.len() == 0 || !helpers_ready(dir)? {
-        let _ = run_ui()?
-        let again = refresh_setup(dir)?
-        if again.langs.len() == 0 || !helpers_ready(dir)? { return 0 }
-    }
-    run_home_loop()?
-}
-
-priv fn run_home_loop() -> u8 needs { http.Client, HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } fails { HostError, std.sys.IoError } {
-    loop {
-        let code = run_hub()?
-        if code != 3u8 { return code }
-        let _ = run_ui()?
-    }
-}
-
 priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost, HostIo } fails { FetchError, HostError, std.sys.IoError } {
-    if a.len() == 0 { return run_home()? }
+    if a.len() == 0 { return run_app() }
     match a[0] {
         "catalog" => cmd_catalog()?
         "status" => cmd_status()?
-        "helpers" => cmd_helpers()?
+        "helpers" => cmd_helpers(a)?
         "fetch" => {
             if a.len() < 2 { return usage() }
-            cmd_fetch(a[1])?
+            cmd_fetch(a)?
         }
-        "setup" => run_ui()?
-        "hub" => run_home_loop()?
-        "dictate" => dictate_overlay()?
+        "setup" | "hub" | "dictate" => run_app()
+        "try" => {
+            if a.len() < 2 { return usage() }
+            cmd_try(a[1])?
+        }
         "dictate-cli" => dictate_loop()?
         "dictate-file" => {
             if a.len() < 2 { return usage() }
@@ -127,8 +182,13 @@ pub fn main() -> u8 {
         provide { http.Client.Host } {
             provide { http.Client.Redirects(http.RedirectConfig {}) } {
                 provide { ui.WindowHost, HostIo } {
-                    dispatch(std.os.args()) catch {
-                        FetchError { message: m } => { std.sys.Stdio.eprintln("error: $m"); 1u8 }
+                    let a = std.os.args()
+                    dispatch(a) catch {
+                        FetchError { message: m } => {
+                            if progress_mode(a) { std.sys.Stdio.write_out(std.bytes.of_str("error $m\n")) catch { std.sys.IoError { .. } => () } }
+                            std.sys.Stdio.eprintln("error: $m")
+                            1u8
+                        }
                         HostError { message: m } => { std.sys.Stdio.eprintln("error: $m"); 1u8 }
                         std.sys.IoError { path: p, .. } => { std.sys.Stdio.eprintln("error: cannot use $p"); 1u8 }
                     }

@@ -1,0 +1,7 @@
+# Per cut: renders, frames and HyperFrames' own caches stay local.
+*/renders/
+*/snapshots/
+*/.hyperframes/
+*/.thumbnails/
+*/.transcode-cache/
+*/node_modules/

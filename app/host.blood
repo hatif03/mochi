@@ -1,4 +1,4 @@
-/// Microphone, hold-to-talk hook, clipboard, and paste. Windows uses WASAPI; Mac uses AVFoundation.
+/// Microphone, talk-key hook, clipboard, paste, and start at sign-in. Windows uses WASAPI; Mac uses AVFoundation.
 namespace mochi
 
 pub shareable extern service HostIo {
@@ -14,6 +14,12 @@ pub shareable extern service HostIo {
     priv fn ms_clipboard_get(mut dst: [u8]) -> u64 = "ms_clipboard_get";
     priv fn ms_paste() -> i32 = "ms_paste";
     priv fn ms_foreground_app(mut dst: [u8]) -> u64 = "ms_foreground_app";
+    priv fn tb_mic_poll(mut dst: [u8]) -> u64 = "tb_mic_poll";
+    priv fn ms_hook_config(preset: i32) -> i32 = "ms_hook_config";
+    priv fn ms_hook_reset() -> i32 = "ms_hook_reset";
+    priv fn ms_exe_path(mut dst: [u8]) -> u64 = "ms_exe_path";
+    priv fn ms_autostart(on: i32, path: [u8]) -> i32 = "ms_autostart";
+    priv fn ms_autostart_on() -> i32 = "ms_autostart_on";
 }
 
 pub struct HostError { pub message: str }
@@ -44,6 +50,39 @@ pub fn mic_read() -> Option<Vec<f32>> needs { HostIo } {
     for k in 0u64..n / 4 { out.push(std.f32.from_bits(std.bytes.load_u32_le(raw, 4 * k))) }
     .Some(out)
 }
+
+/// Whatever the microphone has buffered, without waiting: `.Some([])` when nothing arrived yet.
+pub fn mic_poll() -> Option<Vec<f32>> needs { HostIo } {
+    let raw: Vec<u8> = Vec.filled(64000, 0u8)
+    let n = HostIo.tb_mic_poll(mut raw)
+    if n == 18446744073709551615u64 { return .None }
+    let out: Vec<f32> = Vec.with_capacity(n / 4)
+    for k in 0u64..n / 4 { out.push(std.f32.from_bits(std.bytes.load_u32_le(raw, 4 * k))) }
+    .Some(out)
+}
+
+/// Talk keys: 0 is Ctrl+Win (Control+Option on a Mac), 1 Right Ctrl (fn), 2 Caps Lock (Right Command).
+pub fn hook_config(preset: u64) needs { HostIo } { let _ = HostIo.ms_hook_config(preset.to_i32()) }
+
+/// Ends a running session from the app side (hands-free limit or a stop click).
+pub fn hook_reset() needs { HostIo } { let _ = HostIo.ms_hook_reset() }
+
+/// Full path of the running executable, or "" when the platform will not say.
+pub fn exe_path() -> str needs { HostIo } {
+    let raw: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = HostIo.ms_exe_path(mut raw)
+    std.text.from_utf8_lossy(raw[0..n])
+}
+
+pub fn autostart_set(on: bool) -> () needs { HostIo } fails { HostError } {
+    let path = exe_path()
+    if path.len() == 0 { fail HostError { message: "cannot find the Mochi executable" } }
+    if HostIo.ms_autostart(if on { 1i32 } else { 0i32 }, std.bytes.of_str(path).view_of()) != 0 {
+        fail HostError { message: "cannot change start at sign-in" }
+    }
+}
+
+pub fn autostart_on() -> bool needs { HostIo } { HostIo.ms_autostart_on() == 1 }
 
 pub fn hook_start() -> () needs { HostIo } fails { HostError } {
     if HostIo.ms_hook_start() != 0 { fail HostError { message: "cannot install the hold-to-talk hook" } }
@@ -80,6 +119,34 @@ pub fn restore_delay_ms(app: str) -> u64 {
     if a.starts_with("vncviewer") || a.starts_with("tvnviewer") || a.starts_with("mstsc") || a.starts_with("msrdc") || a.starts_with("wfica32") || a.starts_with("vmware-view") || a.starts_with("rdcman") || a.starts_with("anydesk") || a.starts_with("teamviewer") { return 5000 }
     if a.starts_with("outlook") || a.starts_with("olk") || a.starts_with("winword") || a.starts_with("whatsapp") { return 3000 }
     500
+}
+
+/// A paste whose clipboard restore is still due: the app restores `old` at `due_ns` unless the
+/// clipboard changed since (the user copied something new).
+pub struct PasteJob {
+    pub old: str = ""
+    pub text: str = ""
+    pub due_ns: u64 = 0
+    pub app: str = ""
+}
+
+/// Paste `text` now and hand back the restore for later, so the UI never sleeps.
+pub fn paste_start(text: str) -> PasteJob needs { HostIo } fails { HostError } {
+    let old = clipboard_get()
+    let app = foreground_app()
+    clipboard_set(text)?
+    paste_clipboard()?
+    PasteJob { old, text: text.clone(), due_ns: std.perf.now_ns() + restore_delay_ms(app) * 1000000, app }
+}
+
+/// Restore the clipboard once `job` is due. Returns true when the job is finished.
+pub fn paste_finish(job: PasteJob) -> bool needs { HostIo } {
+    if job.due_ns == 0 { return true }
+    if std.perf.now_ns() < job.due_ns { return false }
+    if clipboard_get() == job.text {
+        clipboard_set(job.old) catch { HostError { .. } => { return true } }
+    }
+    true
 }
 
 pub fn paste_text(text: str) -> () needs { HostIo, std.sys.Clock } fails { HostError } {

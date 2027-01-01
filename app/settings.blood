@@ -1,4 +1,4 @@
-/// Installed languages, default code, Auto, and the one resident pack.
+/// Installed languages, default code, talk key, and first-run state, in models/mochi-setup.json.
 namespace mochi
 
 @derive(std.Json)
@@ -9,6 +9,11 @@ pub struct SetupDoc {
     pub pinned: bool = false
     pub resident: str = ""
     pub literal: bool = false
+    /// Talk keys: 0 Ctrl+Win / Control+Option, 1 Right Ctrl / fn, 2 Caps Lock / Right Command.
+    pub preset: u64 = 0
+    pub keep_history: bool = true
+    /// The first-run walkthrough finished.
+    pub onboarded: bool = false
 }
 
 pub fn setup_path(dir: str) -> str { std.path.join(dir, "mochi-setup.json") }

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="256" height="256" role="img" aria-label="Mochi">
+  <title>Mochi</title>
+  <path d="M56 36C56 24 66 14 80 12C83 11.5 85 13 84 16C80 28 72 38 60 40C58 40 56 39 56 36Z" fill="#C9475A"/>
+  <path d="M50 30C71 30 88 46 88 66C88 80 76 86 62 86L38 86C24 86 12 80 12 66C12 46 29 30 50 30Z" fill="#FBF7F0"/>
+  <rect x="38.6" y="50.4" width="4.8" height="13.2" rx="2.4" fill="#1C1417"/>
+  <rect x="56.6" y="50.4" width="4.8" height="13.2" rx="2.4" fill="#1C1417"/>
+</svg>

@@ -1,6 +1,13 @@
 version: 2
 updates:
+  # Workflows pin actions to commit SHAs; this keeps the pins current in one weekly pull request.
+  # The cooldown skips releases younger than 7 days, so a hijacked release has time to be caught.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
