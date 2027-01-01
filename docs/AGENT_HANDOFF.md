@@ -22,9 +22,12 @@ Build Mochi: a local-first, open-source Wispr Flow alternative. The shipping app
 - Product docs in `docs/`
 - Avatar: `assets/avatar/mochi.json`
 - License: Apache-2.0 (`LICENSE`, `NOTICE`)
-- Setup app: `app/` (`mochi catalog`, `mochi fetch`, `mochi helpers`, setup window)
-- Windows dictation: WASAPI mic, Ctrl+Win hold-to-talk, overlay, clipboard paste
-- Rewrite P0, hub GUI, maroon/off-white theme
+- App: `app/` (onboarding that downloads models and lets you try dictation, then the hub; CLI `catalog`, `fetch`, `helpers`, `try`, `status`)
+- Windows dictation: WASAPI mic, Ctrl+Win / Right Ctrl / Caps Lock hold-to-talk, floating bar, clipboard paste and restore
+- Resident engine: `mochi-engine serve`, driven by `app/engine_client.blood`
+- Rewrite P0, anko/rice theme, history and time-saved stats
+- Packaging: `scripts/package-windows.ps1` (installer + zip), `scripts/package-macos.sh` (DMG); site in `site/`
+- Benchmarks: `scripts/bench.py`, results in `bench/results/`; plan in [ROADMAP.md](ROADMAP.md)
 - Mac sources, `scripts/mac-build.sh`, `docs/MAC.md`
 - Download docs, CONTRIBUTING, SECURITY, CI workflows
 

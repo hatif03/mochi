@@ -61,7 +61,7 @@ Time to turn a clip into text with the engine already loaded (Mochi keeps it loa
 | Urdu, 4.1 s | 1.28 – 1.44 s | 0.73 s | 0.41 s |
 | Chinese (Simplified), 4.4 s | 1.51 – 1.81 s | 0.87 s | 0.54 s |
 | Japanese, 5.6 s | 1.75 – 1.88 s | 1.28 s | 2.20 – 2.61 s (CPU: no Metal path for this pack yet) |
-| Engine memory, one pack loaded | 292 – 359 MB | 292 – 358 MB | 541 – 608 MB (Metal buffers included) |
+| Engine memory, one pack loaded | 292 – 359 MB | 292 – 358 MB | 541 – 608 MB (Metal); 324 – 395 MB (`--cpu`) |
 | Oracle matches | 9 / 9 | 9 / 9 | 9 / 9 |
 
 <sub>Laptop: two runs two minutes apart, median of 3 warm clips each; the spread is real laptop noise. The VMs are shared GitHub runners, so treat them as indicative, not as a real PC or Mac. These are engine times, not yet the full release-to-paste time you feel. Windows GPUs are not used yet. On the Mac VM, Metal makes the encoder 23 to 47 times faster than the same VM's CPU, which leaves the CPU decoder as the next thing to speed up. Raw results: <a href="bench/results/">bench/results</a>. Every number, with the machine it came from: <a href="docs/METRICS.md">docs/METRICS.md</a>.</sub>

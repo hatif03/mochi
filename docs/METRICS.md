@@ -138,10 +138,10 @@ Windows VM: Microsoft Corporation Virtual Machine, AMD EPYC 9V45 (2 cores / 4 th
 | V3 | macOS VM, warm, Metal encoder + CPU decoder (default) | en 318 ms (encoder 43, decoder 238); ru 479; hi 518; hi-Deva 846; ur 413; zh-Hans 536. RTF 0.06–0.12. All match |
 | V4 | macOS VM, warm, `--cpu` | en 1253 ms (encoder 989); ru 1926; hi 2782; hi-Deva 2707; ur 1202; zh-Hans 1706. RTF 0.23–0.40. All match |
 | V5 | macOS VM, Japanese pack | CPU in both runs: this pack has no Metal path yet. ja 2201 / 2607 ms; ja-Hira 3179 / 2652; ja-Kana 1924 / 1884. All match |
-| V6 | macOS VM, engine resident memory | Metal 541–608 MB (shared GPU buffers count toward RSS); `--cpu` 324–395 MB |
-| V7 | macOS VM, load | Metal 358–864 ms (pipeline build); `--cpu` 254–549 ms |
+| V6 | macOS VM, engine resident memory (RSS) | Metal 541–608 MB; `--cpu` 324–395 MB |
+| V7 | macOS VM, load | Metal 358–864 ms; `--cpu` 254–549 ms |
 
-Reading: on Apple Silicon the Metal encoder is 23–47× faster than the CPU encoder on the same VM, so the CPU decoder becomes the bottleneck (238–763 ms). On Windows the encoder is still 70–80% of the time. Real Macs and real Windows PCs with GPUs are unmeasured.
+Reading: on Apple Silicon the Metal encoder is 23–47× faster than the CPU encoder on the same VM, so the CPU decoder becomes the bottleneck (238–763 ms). On Windows the CPU encoder is still 49–88% of each clip. Real Macs and real Windows PCs with GPUs are unmeasured.
 
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency after a spoken utterance, WER, Metal decoder on Apple Silicon.
 

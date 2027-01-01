@@ -1,6 +1,6 @@
 # Mochi architecture
 
-Date: 2027-01-01. Status: engine CPU path, language setup, Windows dictation, rewrite P0, hub UI, and Apple Silicon CI builds are in the tree. A Mac run is still required for permissions, Metal vs CPU transcripts, and Mac metrics.
+Date: 2027-01-01. Status: engine CPU path, onboarding with downloads, Windows dictation, rewrite P0, the hub, the Windows installer and the macOS DMG are in the tree. Metal vs CPU transcripts match on GitHub's Mac runner (METRICS V3–V5). A physical Mac run is still required for permissions, the event tap and paste.
 
 ## Thesis
 
@@ -17,15 +17,12 @@ Wispr Flow is cloud STT plus a rewrite layer plus system-wide insert. Open-sourc
 
 ## Process shape
 
-One native Blood process for v1:
+Two native Blood processes (see [ROADMAP.md](ROADMAP.md) for the diagram and the plan):
 
-- Tray / menu bar
-- Recording overlay with `assets/avatar/mochi.json`
-- Setup and settings windows (`ui`, `ui.app`, `ui.desktop`)
-- Speech engine in-process (the `engine/` modules)
-- Local store for settings, dictionary, snippets, history (`config`, `kv` or `bsqlite` after `blood pkg search`)
+- `Mochi` (`app/`): the main window (onboarding, then Home / History / Dictionary / Languages / Settings), the floating bar with `assets/avatar/mochi.json`, the talk-key hook, mic capture, rewrite, paste, and the local store (JSON files in the models folder).
+- `mochi-engine serve` (`engine/`): one resident child per language pack, loaded once, fed one `T clip.wav` line per dictation, answering one JSON line. The pipe costs about 2 ms (METRICS L74).
 
-A sidecar rewrite model, if added later, is optional and local. Core dictation does not depend on it.
+A separate engine process keeps the UI responsive during a 0.3–2 s transcription and an engine crash costs only a restart on the next dictation (`ensure_engine`). A sidecar rewrite model, if added later, is optional and local. Core dictation does not depend on it.
 
 ## Blood packages to use
 
