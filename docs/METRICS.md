@@ -78,6 +78,10 @@ How to add a row: date, machine, command, metric, value, source. If a number is 
 | L54 | `app/` Windows `blood check` + tests | ok; 9 tests passed | `blood check`, `blood test` in `app/` |
 | L55 | `mochi` Windows release build | ok | `blood build --release -o mochi` in `app/` |
 | L56 | Setup window lists installed vs missing packs | 14 installed codes; search `hira` shows `ja-Hira`; Use sets default; Auto toggles | `app/mochi.exe` setup window on this laptop |
+| L57 | WASAPI micprobe, default input | 48 kHz, 2 channels; 32,320 samples in ~2 s; peak 9.76e-5 | `engine/mochi-engine.exe micprobe` |
+| L58 | App mic record, 2 s | 32,480 samples; WAV 65,004 bytes | `app/mochi.exe record 2 models/micprobe.wav` |
+| L59 | `dictate-file fixtures/en.wav` vs oracle | match; clipboard held the transcript; 7.086 s engine / 7.224 s wall | `app/mochi.exe dictate-file fixtures/en.wav` with `--vad` |
+| L60 | Dictation overlay window | opened; showed Mochi, `en`, hold Ctrl+Win | `app/mochi.exe dictate` |
 
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency, idle RAM of a Mochi process, WER, Metal decoder on Apple Silicon.
 

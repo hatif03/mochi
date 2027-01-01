@@ -1,7 +1,8 @@
 namespace mochi
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi                         language setup window\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers                 download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE      download helpers plus that pack")
+    std.sys.Stdio.eprintln("usage:\n  mochi                         language setup window\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers                 download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE      download helpers plus that pack\n  mochi dictate                 overlay: hold Ctrl+Win to dictate, release to paste
+  mochi dictate-cli             same loop in the terminal\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
     2
 }
 
@@ -73,8 +74,15 @@ priv fn run_ui() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, ui.WindowHo
     ui.app.run("Mochi setup", 720.0, 640.0, state, setup_draw, setup_on)
 }
 
-priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, ui.WindowHost } fails { FetchError, std.sys.IoError } {
-    if a.len() == 0 { return run_ui()? }
+priv fn run_home() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost, HostIo } fails { HostError, std.sys.IoError } {
+    let dir = models_dir()?
+    let doc = refresh_setup(dir)?
+    if doc.langs.len() == 0 || !helpers_ready(dir)? { return run_ui()? }
+    dictate_overlay()?
+}
+
+priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost, HostIo } fails { FetchError, HostError, std.sys.IoError } {
+    if a.len() == 0 { return run_home()? }
     match a[0] {
         "catalog" => cmd_catalog()?
         "status" => cmd_status()?
@@ -84,6 +92,20 @@ priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, s
             cmd_fetch(a[1])?
         }
         "setup" => run_ui()?
+        "dictate" => dictate_overlay()?
+        "dictate-cli" => dictate_loop()?
+        "dictate-file" => {
+            if a.len() < 2 { return usage() }
+            dictate_file(a[1])?
+        }
+        "record" => {
+            if a.len() < 3 { return usage() }
+            let secs = std.num.parse_u64(a[1]) catch {
+                std.Malformed { .. } => 1u64
+                std.Overflow { .. } => 1u64
+            }
+            record_seconds(secs, a[2])?
+        }
         _ => usage()
     }
 }
@@ -92,9 +114,10 @@ pub fn main() -> u8 {
     provide { crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         provide { http.Client.Host } {
             provide { http.Client.Redirects(http.RedirectConfig {}) } {
-                provide { ui.WindowHost } {
+                provide { ui.WindowHost, HostIo } {
                     dispatch(std.os.args()) catch {
                         FetchError { message: m } => { std.sys.Stdio.eprintln("error: $m"); 1u8 }
+                        HostError { message: m } => { std.sys.Stdio.eprintln("error: $m"); 1u8 }
                         std.sys.IoError { path: p, .. } => { std.sys.Stdio.eprintln("error: cannot use $p"); 1u8 }
                     }
                 }

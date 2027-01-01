@@ -19,7 +19,7 @@ Package {
             c_sources: ["win_bridge.c"]
             include_dirs: ["."]
             c_flags: ["-O2"]
-            libs: ["ole32", "winmm"]
+            libs: ["ole32", "winmm", "uuid"]
         }
     }
 }

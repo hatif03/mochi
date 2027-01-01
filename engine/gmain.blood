@@ -774,14 +774,34 @@ priv fn cmd_para(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Ta
 }
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi]\n      language ID; --vad keeps speech only; --allow restricts to installed codes\n  mochi-engine para TINYPAR FILE.txt [--lang CODE] [--probs]\n      paragraph breaks; --probs prints space/newline/paragraph scores per line\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
+    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine micprobe\n      open the default microphone, read about 2 s, print device, sample count, and peak\n  mochi-engine lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi]\n      language ID; --vad keeps speech only; --allow restricts to installed codes\n  mochi-engine para TINYPAR FILE.txt [--lang CODE] [--probs]\n      paragraph breaks; --probs prints space/newline/paragraph scores per line\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
     2
+}
+
+priv fn cmd_micprobe() -> u8 needs { GpuSys, std.sys.Stdio } fails { GpuError, std.sys.IoError } {
+    mic_start()?
+    std.sys.Stdio.write_out(std.bytes.of_str("mic: ${mic_name()}\n"))?
+    let n: u64 = 0
+    let peak: f32 = 0.0
+    let t0 = std.perf.now_ns()
+    while std.perf.now_ns() - t0 < 2000000000 {
+        let got = mic_read()
+        if got is .Some(x) {
+            n += x.len()
+            for v in x { if std.f32.abs(v) > peak { peak = std.f32.abs(v) } }
+        } else { break }
+    }
+    mic_stop()
+    std.sys.Stdio.write_out(std.bytes.of_str("samples: $n\npeak: $peak\n"))?
+    if n == 0 { 1 } else { 0 }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadError, LidError, ParaError, std.Malformed } {
     provide { std.sys.Host } {
         provide { GpuSys } {
             let a = std.os.args()
+            if a.len() == 0 { return usage() }
+            if a[0] == "micprobe" { return cmd_micprobe()? }
             if a.len() < 3 { return usage() }
             match a[0] {
                 "check" => provide { std.tasks.PoolTasks } { cmd_check(a)? }

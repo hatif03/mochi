@@ -16,13 +16,14 @@ Build Mochi: a local-first, open-source Wispr Flow alternative. The shipping app
 - TinyASR Rust vendor tree: `vendor/tinyasr/`
 - Smoke binary: `tools/tinyasr-smoke/`
 - Pack census: `docs/PACK_CENSUS.json` and `tools/pack_census.py`
-- Local models: `models/en-ru-uk.tzf`, `models/hi-mr-ur.tzf`, `models/zh.tzf`, `models/ja.tzf`, `models/silero_vad.onnx`, `models/tinylid.bin`, `models/tinypar.tpar`
+- Local models: `models/en-ru-uk.tzf`, `models/hi-mr-ur.tzf`, `models/zh.tzf`, `models/ja.tzf`, `models/vi.tzf`, `models/silero_vad.onnx`, `models/tinylid.bin`, `models/tinypar.tpar`
 - WAV fixtures and TinyASR oracles: `fixtures/*.wav`, `fixtures/oracle/*.txt`
 - Paragraph fixtures: `fixtures/para_en.txt`, `fixtures/para_long.txt`
 - Product docs in `docs/`
 - Avatar: `assets/avatar/mochi.json`
 - License: Apache-2.0 (`LICENSE`, `NOTICE`)
 - Setup app: `app/` (`mochi catalog`, `mochi fetch`, `mochi helpers`, setup window)
+- Windows dictation: WASAPI mic, Ctrl+Win hold-to-talk, overlay, clipboard paste
 
 Starting Blood port referenced from [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood) by Mahimai Raja. See `NOTICE`.
 
@@ -65,7 +66,11 @@ blood build --release -o mochi
 .\mochi.exe catalog
 .\mochi.exe status
 .\mochi.exe fetch vi
-.\mochi.exe
+.\mochi.exe dictate-file ..\fixtures\en.wav
+.\mochi.exe dictate
+cd ..
+cd engine
+.\mochi-engine.exe micprobe
 cd ..
 cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- models
 cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- lid fixtures/en.wav models
@@ -82,6 +87,7 @@ python tools/pack_census.py
 - After decoder parity, confirm `en`, `ru`, `hi` language selection on Metal.
 - Run `ja.tzf` with `fixtures/ja.wav` on the Mac CPU path (`--lang ja`, `ja-Hira`, `ja-Kana`). Metal Zapformer is not ported yet.
 - Confirm mic permission, Accessibility paste, overlay, hotkey.
+- Windows already has WASAPI, Ctrl+Win, overlay, and clipboard paste. Port the same loop with AVFoundation and an event tap.
 - Record wall clock, peak RAM, transcript diff versus TinyASR Rust and versus previous Mochi Mac build.
 - Do not claim a speed win unless the ledger has the new Mac numbers.
 
@@ -95,7 +101,9 @@ Blood tinypar (`engine/para.blood`) matches TinyASR break probabilities and the 
 
 Language setup lives in `app/`. The catalog lists all 38 census packs. `mochi fetch` downloads `.tzf.gz` plus helpers over HTTPS (`http` + `tls.awslc`), gunzips with `std.compress.gzip`, and writes `models/`. The setup window searches by name or code, adds a missing pack, and stores default language, Auto, pin, and the resident pack in `models/mochi-setup.json`. First HTTPS pack download on this laptop: `vi.tzf` 41,179,177 bytes in 4.924 s (METRICS L51).
 
-Still open: dictation shell, rewrite. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
+Windows dictation is in `app/`. WASAPI captures 16 kHz mono (`micprobe`, METRICS L57–L58). Hold Ctrl+Win to record, release to transcribe with `mochi-engine transcribe --cpu --vad` and paste. `dictate-file fixtures/en.wav` matches the English oracle and copies the transcript (METRICS L59). The overlay shows Mochi, the language chip, and hold-to-talk status (METRICS L60). Mac overlay, mic, and Accessibility paste stay on the friend's machine.
+
+Still open: rewrite P0. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
 
 ## Do not claim yet
 

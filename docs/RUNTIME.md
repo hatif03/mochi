@@ -18,7 +18,7 @@ The starting Blood port is optimized for Apple Silicon Metal. This development m
 ### Windows (this laptop, measured)
 
 - `engine/` `blood check` and `blood build --release` succeed on this laptop
-- Windows FFI is `engine/win_bridge.c`; Metal stays Apple-only
+- Windows FFI is `engine/win_bridge.c` (WASAPI mic) plus `app/win_input.c` (Ctrl+Win hook and paste); Metal stays Apple-only
 - TinyASR Rust smoke works: English and Hindi packs load, tinylid loads
 - CPU file transcribe matches TinyASR on the shared fixtures
 - CPU: i5-1235U, AVX2 + AVX-VNNI, no AVX-512. TinyASR Rust can use AVX2 / AVX-VNNI on this chip
@@ -42,7 +42,7 @@ Blood UI uses `ui` / `ui.app`. Mic stays AVFoundation. Paste uses Accessibility 
 
 ### Windows, in order
 
-**W0 — link.** Add `windows: Link { c_sources: ["win_bridge.c"], ... }` to `package.blood`. First version can be a stub like `metal_stub.c` so the binary starts. Then implement WASAPI in that file (`tb_mic_*`) at 16 kHz mono float32.
+**W0 — link.** Add `windows: Link { c_sources: ["win_bridge.c"], ... }` to `package.blood`. First version can be a stub like `metal_stub.c` so the binary starts. Then implement WASAPI in that file (`tb_mic_*`) at 16 kHz mono float32. Done on this laptop: default input 48 kHz stereo, resampled to 16 kHz mono (METRICS L57).
 
 **W1 — correctness.** Default `transcribe` to `--cpu` on Windows. Compare transcripts to TinyASR Rust on the same WAV. This is the gate for any speed work.
 

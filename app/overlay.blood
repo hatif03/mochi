@@ -1,0 +1,143 @@
+/// Always-on-top dictation overlay: Mochi, language chip, hold-to-talk status, last transcript.
+namespace mochi
+
+@derive(Copy)
+pub enum DictateMsg { Tick }
+
+pub struct DictateState {
+    pub status: str = "Hold Ctrl+Win to talk"
+    pub last: str = ""
+    pub lang: str = "en"
+    pub models: str = "models"
+    pub avatar: str = "Mochi"
+    pub holding: bool = false
+    pub samples: Vec<f32> = []
+}
+
+pub fn dictate_draw(s: DictateState, mut v: ui.View<DictateMsg>) {
+    v.col("hud", ui.Box.col(8.0).with_pad_all(14.0).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
+        v.text("name", s.avatar, ui.StyleId.none())
+        v.text("lang", "Language: ${s.lang}", ui.StyleId.none())
+        v.text("status", s.status, ui.StyleId.none())
+        if s.last.len() > 0 { v.text("last", s.last, ui.StyleId.none()) }
+        v.text("hint", "Release to paste. Esc cancels.", ui.StyleId.none())
+    }
+}
+
+priv fn finish_hold(mut s: DictateState) needs { HostIo, std.sys.Fs, std.sys.Process } {
+    mic_stop()
+    s.holding = false
+    if s.samples.len() < 1600 {
+        s.status = "Too short"
+        s.samples.clear()
+        return
+    }
+    s.status = "Transcribing…"
+    let wav = std.path.join(s.models, "dictate.wav")
+    write_wav16(wav, s.samples.view_of()) catch {
+        std.sys.IoError { path: p, .. } => { s.status = "cannot write $p"; s.samples.clear(); return }
+    }
+    let text = transcribe_wav(s.models, wav, s.lang) catch {
+        HostError { message: m } => { s.status = m; s.samples.clear(); return }
+        std.sys.IoError { path: p, .. } => { s.status = "cannot use $p"; s.samples.clear(); return }
+    }
+    let trimmed = text.trim()
+    s.last = trimmed.clone()
+    s.samples.clear()
+    if trimmed.len() == 0 {
+        s.status = "Heard no speech"
+        return
+    }
+    clipboard_set(trimmed) catch { HostError { message: m } => { s.status = m; return } }
+    paste_clipboard() catch { HostError { message: m } => { s.status = m; return } }
+    s.status = "Pasted"
+}
+
+pub fn dictate_on(mut s: DictateState, move msg: DictateMsg, mut cmds: ui.Cmds<DictateMsg>) needs { HostIo, std.sys.Fs, std.sys.Process } {
+    match move msg {
+        DictateMsg.Tick => {
+            let ev = hook_poll()
+            if ev == 3 {
+                if s.holding { mic_stop(); s.holding = false; s.samples.clear() }
+                s.status = "Cancelled"
+            } else if ev == 1 {
+                mic_start() catch { HostError { message: m } => { s.status = m } }
+                if !s.status.starts_with("cannot") && s.status != "microphone access failed" {
+                    s.holding = true
+                    s.samples.clear()
+                    s.status = "Listening"
+                }
+            }
+            if s.holding {
+                let got = mic_read()
+                if got is .Some(x) { for v in x { s.samples.push(v) } }
+                if hook_poll() == 2 { finish_hold(mut s) }
+            } else if ev == 2 {
+                finish_hold(mut s)
+            }
+        }
+    }
+    let _ = cmds
+}
+
+pub fn dictate_overlay() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost } fails { HostError, std.sys.IoError } {
+    let dir = models_dir()?
+    let doc = refresh_setup(dir)?
+    if doc.langs.len() == 0 { fail HostError { message: "add a language in setup first" } }
+    hook_start()?
+    defer hook_stop()
+    let state = DictateState {
+        lang: doc.default_lang.clone(),
+        models: dir,
+        avatar: load_avatar_name()?,
+    }
+    let r = ui.app.Runner.open<ui.app.Main, DictateMsg>()
+    defer r.close()
+    let s = move state
+    let opened = false
+    while !r.should_exit() {
+        r.sh.clear()
+        r.sh.window(ui.app.MAIN, "Mochi", 360.0, 180.0)
+        r.sh.every("tick", std.time.millis(20), DictateMsg.Tick)
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { return 2u8 }
+            opened = true
+            r.with_window(ui.app.MAIN) { mut w =>
+                let _ = w.set_window_level(ui.WindowLevel.Floating)
+            }
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        dictate_draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    dictate_on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => { pump = .Done }
+            }
+        }
+    }
+    0u8
+}
