@@ -33,3 +33,6 @@ models/mochi-dict.json
 
 .playwright-mcp/
 demo/
+# Vercel's link to its project and the environment it pulls (vercel link): never committed
+.vercel
+.env*

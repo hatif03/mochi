@@ -167,6 +167,16 @@ Machine for L100–L104: the machine table above (HP Laptop 14s-dy5xxx, Windows 
 
 What changed (see W5 and W6 for the profile behind it): the CPU encoder's serial loops (attention weighted sums, the conv module, activations, the front end's ConvNeXt and output linear, and the Zapformer's attention) now run in row blocks on all cores, and the front-end convolutions of both encoders (three in the Zipformer, three in the Zapformer) compute 8 output channels per SIMD register. The TDT beam search runs each prediction-network step once per token history instead of once per hypothesis. Every value is computed with the same operations in the same order as before, which is why L100 is byte-identical. Encoder plus decoder time over audio length is now 0.18 to 0.20 for English on this laptop, depending on the run, and no longer grows with length (L88, warm through `mochi try`: 0.24–0.32, growing).
 
+### The demo film's dictations, a simulation (2027-01-02)
+
+Machine for L105–L107: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), CPU only, with the packs `en-ru-uk`, `hi-mr-ur` and `ar`. The clips are the film's three dictation recordings (the maintainer's English and Hindi, and a FLEURS Arabic recording), fed from files: no microphone, no key press and no paste, so these simulate a live dictation and are not one. Label every use of these rows as a simulation. They are the waits the film plays ([film/VOICEOVER.md](../film/VOICEOVER.md)); they were run on the first-pass cleaned clips, and the second pass, which the film plays, has the same lengths and gives the same text.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L105 | Text ready after the clip ends, fed at real-time pace in 500 ms chunks as the app streams a held key, 3 runs each | English 13.85 s: 2,182, 2,231, 2,696 ms. Hindi 14.03 s: 2,857, 3,023, 3,073 ms. Arabic 5.38 s: 968, 1,047, 1,061 ms. In every run the clip was one piece, decoded after it ended (0 of 1 early); the streamed text equalled the file pass's | `mochi-engine stream PACK CLIP --chunk 500` |
+| L106 | The AI formatting call inside `mochi try CLIP` (engine, rewrite, then IFM `IFM/Jais-3-MoVA-36B-A4B` over the network), 7 runs each | English 1,062–2,927 ms, median 1,373. Hindi 3,106–6,165, median 4,049. Arabic 950–1,326, median 1,058. The network and the provider, not this laptop (as L98) | `mochi try CLIP` |
+| L107 | The wait the film shows after letting go: L105's median plus L106's median run. The rewrite and the paste are not timed and not added, so this is not a release-to-paste time | English 3.604 s; Hindi 7.072 s; Arabic 2.105 s | sum of the two |
+
 ### Linux build in WSL2 (a VM on this laptop, 2027-01-01)
 
 Machine for W1–W4: Ubuntu 24.04 in WSL2 (kernel-level VM, not a Linux install) on the laptop in the machine table (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), Blood 0.0.28 (#de7e0ab5), Ubuntu Clang 20.1.8, wgpu-native v29.0.1.1, Mesa lavapipe for rendering (software Vulkan, no GPU). Label every use of these rows as WSL2.
@@ -304,3 +314,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | W1–W4: first Linux build, in WSL2 on this laptop: fixture transcript, streaming, sizes, glibc floor. |
 | 2027-01-01 | L100–L104 and W5–W6: the engine's serial encoder loops on all cores, SIMD front-end convolutions in both encoders, one decoder step per token history. Byte-identical output on 60 cases, 31–42% less total time in the last run (L101), peak memory within 4 MB. |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |
+| 2027-01-02 | L105–L107: the demo film's three dictations run through the engine and AI formatting from files, a simulation of a live dictation. |

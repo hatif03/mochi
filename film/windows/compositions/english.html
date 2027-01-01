@@ -1,0 +1,246 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .stage {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0px 0px 200px 0px);
+    }
+    .mover,
+    .cam {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: 0 0;
+    }
+    /* The window box and its renders are placed from PAGE in the script below. */
+    .win {
+      position: absolute;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 10px 24px rgba(28, 20, 23, 0.35);
+    }
+    .win img {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: block;
+    }
+    /* What was said, word by word as it is heard. */
+    #english-say {
+      position: absolute;
+      left: 192px;
+      top: 0;
+      width: 1536px;
+      height: 880px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start; /* the start edge: the right in Arabic */
+    }
+    .label {
+      font-family: "Inter", sans-serif;
+      font-weight: 700;
+      font-size: 30px;
+      line-height: 40px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--rice-soft, #eccdd1);
+      margin-bottom: 18px;
+    }
+    #english-said {
+      width: 1536px;
+      font-family: "Inter", sans-serif;
+      font-weight: 800;
+      font-size: 56px;
+      line-height: 76px;
+      letter-spacing: -0.01em;
+      color: var(--rice, #fbf7f0);
+      text-align: left;
+      text-wrap: balance;
+    }
+    #english-said .w {
+      display: inline-block;
+      position: relative;
+    }
+    /* Fillers stay, dimmer: they are what the voice said, and what Mochi leaves out. */
+    #english-said .f {
+      color: var(--rice-soft, #eccdd1);
+    }
+    #english-said .strike {
+      position: absolute;
+      left: -4px;
+      right: -4px;
+      top: 54%;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--blush, #c9475a);
+      transform-origin: 0 50%;
+    }
+    .dip {
+      position: absolute;
+      inset: 0;
+      background: var(--ink, #1c1417);
+      opacity: 0;
+    }
+    .title {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 886px;
+      height: 80px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 900;
+      font-size: 64px;
+      line-height: 80px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    /* While Mochi works: what it is doing, for exactly as long as it took. */
+    .status {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 894px;
+      height: 64px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 800;
+      font-size: 48px;
+      line-height: 64px;
+      letter-spacing: -0.01em;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .credit {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 900px;
+      height: 48px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 700;
+      font-size: 34px;
+      line-height: 48px;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .title .line,
+    .title .w,
+    .status .line,
+    .credit .line {
+      display: inline-block;
+    }
+  </style>
+  <div id="root" data-composition-id="english" data-width="1920" data-height="1080">
+    <div id="english-say" lang="en" dir="ltr" data-layout-allow-overlap>
+      <div id="english-label" class="label" lang="en" dir="ltr">You say</div>
+      <div id="english-said" class="said"><span class="w" data-t="0.24">Okay,</span> <span class="w" data-t="0.64">so</span> <span class="w" data-t="0.96">for</span> <span class="w" data-t="1.2">the</span> <span class="w" data-t="1.36">launch,</span> <span class="w" data-t="2.4">we</span> <span class="w" data-t="2.64">still</span> <span class="w" data-t="2.96">need</span> <span class="w" data-t="3.2">to</span> <span class="w" data-t="3.36">finish</span> <span class="w" data-t="3.68">the</span> <span class="w" data-t="3.84">landing</span> <span class="w" data-t="4.32">page,</span> <span class="w f" data-t="4.88">uh,</span> <span class="w" data-t="5.28">record</span> <span class="w" data-t="5.76">the</span> <span class="w" data-t="5.92">demo</span> <span class="w" data-t="6.4">video,</span> <span class="w" data-t="6.88">and,</span> <span class="w f" data-t="7.28">oh,</span> <span class="w" data-t="7.84">email</span> <span class="w" data-t="8.24">the</span> <span class="w" data-t="8.4">beta</span> <span class="w" data-t="8.96">users.</span> <span class="w f" data-t="9.76">Uh,</span> <span class="w" data-t="10.08">let&#x27;s</span> <span class="w" data-t="10.48">do</span> <span class="w" data-t="10.72">it</span> <span class="w" data-t="10.88">on</span> <span class="w x" data-t="11.12">Thursday.<span class="strike"></span></span> <span class="w" data-t="11.92">Actually,</span> <span class="w" data-t="12.4">no,</span> <span class="w" data-t="12.88">Friday.</span></div>
+    </div>
+    <div id="english-stage" class="stage">
+      <div id="english-in" class="mover">
+        <div id="english-cam" class="cam">
+          <div id="english-win" class="win" data-layout-allow-overflow>
+            <!-- Mochi's History page, rendered by the app itself from the real results (film/VOICEOVER.md) -->
+            <img id="english-before" class="clip" src="assets/ui/history-0.png" alt="Mochi's History page before this dictation" data-start="16.15" data-duration="3.604" data-track-index="0" />
+            <img id="english-after" class="clip" src="assets/ui/history-1.png" alt="Mochi's History page with this dictation at the top" data-start="19.754" data-duration="4.246" data-track-index="0" />
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="english-t1" class="title clip" data-start="0.35" data-duration="1.85" data-track-index="1"><span class="line"><span class="w">Say</span> <span class="w">it</span> <span class="w">however</span> <span class="w">it</span> <span class="w">comes</span> <span class="w">out</span></span></div>
+    <div id="english-s1" class="status clip" data-start="16.25" data-duration="2.131" data-track-index="1"><span class="line"><span class="w">Transcribing</span> <span class="w">on</span> <span class="w">this</span> <span class="w">computer</span></span></div>
+    <div id="english-s2" class="status clip" data-start="18.381" data-duration="1.773" data-track-index="1"><span class="line"><span class="w">Formatting</span> <span class="w">with</span> <span class="w">your</span> <span class="w">AI</span></span></div>
+    <div id="english-t2" class="title clip" data-start="20.254" data-duration="3.4" data-track-index="1"><span class="line"><span class="w">Mochi</span> <span class="w">writes</span> <span class="w">the</span> <span class="w">list,</span> <span class="w">and</span> <span class="w">keeps</span> <span class="w">Friday</span></span></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- Times (seconds in this scene; film/VOICEOVER.md) ----
+      // The dictation clip plays from CLIP.start; the key is let go when it ends.
+      const CLIP = { start: 2.3, length: 13.85 };
+      const R = CLIP.start + CLIP.length;
+      // Measured: the engine's text 2.231 s after the clip ends, the AI model's 1.373 s after that.
+      const W = R + 3.604;
+      // ---- From the renders (assets/ui/history-*.png, 2000 px = 1000 pt) ----
+      const PAGE = { w: 2000, h: 1360, scale: 0.57, top: 62 };
+      const CARD = [1211, 577]; // the new dictation's card
+      // ---- End of the numbers ----
+      const boxW = PAGE.w * PAGE.scale;
+      const left = (1920 - boxW) / 2;
+      const px = (n) => `${n}px`;
+      Object.assign(document.querySelector("#english-win").style, { left: px(left), top: px(PAGE.top), width: px(boxW), height: px(PAGE.h * PAGE.scale) });
+      document.querySelectorAll("#english-win img").forEach((im) => Object.assign(im.style, { width: px(boxW), height: px(PAGE.h * PAGE.scale) }));
+      const at = ([x, y], s, tx, ty) => ({ x: tx - s * (left + x * PAGE.scale), y: ty - s * (PAGE.top + y * PAGE.scale), scale: s });
+      const wide = { x: 0, y: 0, scale: 1 };
+      // During the wait the camera only creeps in on the whole window; nothing in it moves.
+      const drift = at([PAGE.w / 2, PAGE.h / 2], 1.03, 960, PAGE.top + (PAGE.h / 2) * PAGE.scale);
+      const card = at(CARD, 1.9, 960, 440);
+      const card2 = at(CARD, 1.957, 960, 440);
+      const chain = (sel, segs) =>
+        segs.forEach(([a, b, from, to, ease], i) =>
+          tl.fromTo(
+            sel,
+            { ...from },
+            { ...to, duration: b - a - (i < segs.length - 1 ? 1e-4 : 0), ease, immediateRender: i === 0 },
+            a,
+          ),
+        );
+
+      // What was said: each word appears as it is heard, fillers dimmer.
+      tl.fromTo("#english-label", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out" }, 0.05);
+      document.querySelectorAll("#english-said .w").forEach((el) => {
+        const t = CLIP.start + Number(el.dataset.t);
+        const to = el.classList.contains("f") ? 0.6 : 1;
+        const d = el.classList.contains("j") ? 0.02 : 0.16;
+        tl.fromTo(el, { opacity: 0, y: 10, filter: "blur(5px)" }, { opacity: to, y: 0, filter: "blur(0px)", duration: d, ease: "power2.out" }, t);
+      });
+      // The correction: the first day is struck through as the voice takes it back.
+      tl.fromTo("#english-said .strike", { scaleX: 0 }, { scaleX: 1, duration: 0.25, ease: "power2.out" }, CLIP.start + 12.4);
+      // The key is let go: the words go, and Mochi's window comes up for the real wait.
+      // The words are gone before the window reaches them.
+      tl.fromTo("#english-say", { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in", immediateRender: false }, R);
+      tl.fromTo("#english-in", { y: 1000 }, { y: 0, duration: 0.6, ease: "expo.out" }, R + 0.15);
+      chain("#english-cam", [
+        [0, R, wide, wide, "none"],
+        [R, W + 0.4, wide, drift, "sine.inOut"],
+        [W + 0.4, W + 1.2, drift, card, "power2.inOut"],
+        [W + 1.2, 24, card, card2, "sine.inOut"],
+      ]);
+      // Whip out to the left; the next scene comes in from the right.
+      tl.fromTo("#english-in", { x: 0 }, { x: -2500, duration: 0.3, ease: "power3.in", immediateRender: false }, 23.7);
+
+      // The voice's lines blur in whole; the status lines rise in; each goes as its time ends.
+      document.querySelectorAll('.title[id^="english-"], .status[id^="english-"], .credit[id^="english-"]').forEach((el) => {
+        const tin = Number(el.dataset.start);
+        const status = el.classList.contains("status");
+        const tout = tin + Number(el.dataset.duration) - (status ? 0.12 : 0.2);
+        if (status) {
+          tl.fromTo(`#${el.id} .line`, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.18, ease: "power2.out" }, tin);
+        } else {
+          tl.fromTo(`#${el.id} .line`, { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power2.out" }, tin);
+        }
+        tl.fromTo(
+          `#${el.id} .line`,
+          { opacity: 1, filter: "blur(0px)" },
+          { opacity: 0, filter: "blur(6px)", duration: status ? 0.12 : 0.15, ease: "power2.in", immediateRender: false },
+          tout,
+        );
+      });
+
+      window.__timelines["english"] = tl;
+    })();
+  </script>
+</template>

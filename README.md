@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="site/img/demo.mp4"><img src="docs/media/demo-poster.png" width="820" alt="Play the 37-second demo: hold Ctrl + Win and talk, let go, and the words land in a notes window"></a><br>
-  <sub>The real app on a Core i5 laptop, 37 seconds, no sound. The voice is a text-to-speech clip and a script pressed the keys; setup is sped up, the waits after letting go are not.</sub>
+  <a href="site/img/demo.mp4"><img src="docs/media/demo-poster.png" width="820" alt="Play the 108-second demo: hold Ctrl + Win and talk, let go, and the words land in a notes window; then setup, your own AI model, and dictations in English, Hindi and Arabic"></a><br>
+  <sub>The real app on a Core i5 laptop, 1 min 48 s, with sound. The first scenes were dictated by text-to-speech, with a script pressing the keys, and setup is sped up; the dictations are real recordings run through Mochi, and every wait after letting go plays as measured.</sub>
 </p>
 
 ## Download

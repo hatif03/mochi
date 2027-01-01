@@ -1,0 +1,256 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "Noto Sans Devanagari";
+      src: url("assets/fonts/NotoSansDevanagari.ttf") format("truetype");
+      font-weight: 100 900;
+      font-display: block;
+    }
+    @font-face {
+      font-family: "Noto Sans Arabic";
+      src: url("assets/fonts/NotoSansArabic.ttf") format("truetype");
+      font-weight: 100 900;
+      font-display: block;
+    }
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .stage {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0px 0px 200px 0px);
+    }
+    .mover,
+    .cam {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: 0 0;
+    }
+    /* The window box and its renders are placed from PAGE in the script below. */
+    .win {
+      position: absolute;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 10px 24px rgba(28, 20, 23, 0.35);
+    }
+    .win img {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: block;
+    }
+    /* What was said, word by word as it is heard. */
+    #arabic-say {
+      position: absolute;
+      left: 192px;
+      top: 0;
+      width: 1536px;
+      height: 880px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start; /* the start edge: the right in Arabic */
+    }
+    .label {
+      font-family: "Inter", sans-serif;
+      font-weight: 700;
+      font-size: 30px;
+      line-height: 40px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--rice-soft, #eccdd1);
+      margin-bottom: 18px;
+    }
+    #arabic-said {
+      width: 1536px;
+      font-family: "Noto Sans Arabic", sans-serif;
+      font-weight: 700;
+      font-size: 60px;
+      line-height: 104px;
+      letter-spacing: 0;
+      color: var(--rice, #fbf7f0);
+      text-align: right;
+      text-wrap: balance;
+    }
+    #arabic-said .w {
+      display: inline-block;
+      position: relative;
+    }
+    /* Fillers stay, dimmer: they are what the voice said, and what Mochi leaves out. */
+    #arabic-said .f {
+      color: var(--rice-soft, #eccdd1);
+    }
+    #arabic-said .strike {
+      position: absolute;
+      left: -4px;
+      right: -4px;
+      top: 54%;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--blush, #c9475a);
+      transform-origin: 0 50%;
+    }
+    .dip {
+      position: absolute;
+      inset: 0;
+      background: var(--ink, #1c1417);
+      opacity: 0;
+    }
+    .title {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 886px;
+      height: 80px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 900;
+      font-size: 64px;
+      line-height: 80px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    /* While Mochi works: what it is doing, for exactly as long as it took. */
+    .status {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 894px;
+      height: 64px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 800;
+      font-size: 48px;
+      line-height: 64px;
+      letter-spacing: -0.01em;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .credit {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 900px;
+      height: 48px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 700;
+      font-size: 34px;
+      line-height: 48px;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .title .line,
+    .title .w,
+    .status .line,
+    .credit .line {
+      display: inline-block;
+    }
+  </style>
+  <div id="root" data-composition-id="arabic" data-width="1920" data-height="1080">
+    <div id="arabic-say" lang="ar" dir="rtl" data-layout-allow-overlap>
+      <div id="arabic-label" class="label" lang="en" dir="ltr">You say</div>
+      <div id="arabic-said" class="said"><span class="w" data-t="0.85">بإمكانك</span> <span class="w" data-t="1.1">أن</span> <span class="w" data-t="1.55">ترى</span> <span class="w" data-t="1.85">الأهرام</span> <span class="w" data-t="2.1">في</span> <span class="w" data-t="2.55">الظلام</span> <span class="w" data-t="2.85">وفي</span> <span class="w" data-t="3.3">صمت</span> <span class="w" data-t="3.6">قبل</span> <span class="w" data-t="4">أن</span> <span class="w" data-t="4.3">يبدأ</span> <span class="w" data-t="4.55">العرض.</span></div>
+    </div>
+    <div id="arabic-stage" class="stage">
+      <div id="arabic-in" class="mover">
+        <div id="arabic-cam" class="cam">
+          <div id="arabic-win" class="win" data-layout-allow-overflow>
+            <!-- Mochi's History page, rendered by the app itself from the real results (film/VOICEOVER.md) -->
+            <img id="arabic-before" class="clip" src="assets/ui/history-2.png" alt="Mochi's History page before this dictation" data-start="7.18" data-duration="2.105" data-track-index="0" />
+            <img id="arabic-after" class="clip" src="assets/ui/history-3.png" alt="Mochi's History page with this dictation at the top" data-start="9.285" data-duration="2.715" data-track-index="0" />
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="arabic-t1" class="title clip" data-start="0.35" data-duration="1.3" data-track-index="1"><span class="line"><span class="w">Or</span> <span class="w">in</span> <span class="w">Arabic</span></span></div>
+    <div id="arabic-s1" class="status clip" data-start="7.28" data-duration="2.405" data-track-index="1"><span class="line"><span class="w">Transcribing,</span> <span class="w">then</span> <span class="w">formatting</span></span></div>
+    <div id="arabic-credit" class="credit clip" data-start="1.9" data-duration="5.08" data-track-index="1"><span class="line"><span class="w">Arabic</span> <span class="w">voice:</span> <span class="w">a</span> <span class="w">volunteer’s</span> <span class="w">recording</span> <span class="w">from</span> <span class="w">Google’s</span> <span class="w">FLEURS</span> <span class="w">dataset,</span> <span class="w">CC</span> <span class="w">BY</span> <span class="w">4.0</span></span></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- Times (seconds in this scene; film/VOICEOVER.md) ----
+      // The dictation clip plays from CLIP.start; the key is let go when it ends.
+      const CLIP = { start: 1.8, length: 5.38 };
+      const R = CLIP.start + CLIP.length;
+      // Measured: the engine's text 1.047 s after the clip ends, the AI model's 1.058 s after that.
+      const W = R + 2.105;
+      // ---- From the renders (assets/ui/history-*.png, 2000 px = 1000 pt) ----
+      const PAGE = { w: 2000, h: 1360, scale: 0.57, top: 62 };
+      const CARD = [1211, 484]; // the new dictation's card
+      // ---- End of the numbers ----
+      const boxW = PAGE.w * PAGE.scale;
+      const left = (1920 - boxW) / 2;
+      const px = (n) => `${n}px`;
+      Object.assign(document.querySelector("#arabic-win").style, { left: px(left), top: px(PAGE.top), width: px(boxW), height: px(PAGE.h * PAGE.scale) });
+      document.querySelectorAll("#arabic-win img").forEach((im) => Object.assign(im.style, { width: px(boxW), height: px(PAGE.h * PAGE.scale) }));
+      const at = ([x, y], s, tx, ty) => ({ x: tx - s * (left + x * PAGE.scale), y: ty - s * (PAGE.top + y * PAGE.scale), scale: s });
+      const wide = { x: 0, y: 0, scale: 1 };
+      // During the wait the camera only creeps in on the whole window; nothing in it moves.
+      const drift = at([PAGE.w / 2, PAGE.h / 2], 1.03, 960, PAGE.top + (PAGE.h / 2) * PAGE.scale);
+      const card = at(CARD, 1.5, 960, 440);
+      const card2 = at(CARD, 1.545, 960, 440);
+      const chain = (sel, segs) =>
+        segs.forEach(([a, b, from, to, ease], i) =>
+          tl.fromTo(
+            sel,
+            { ...from },
+            { ...to, duration: b - a - (i < segs.length - 1 ? 1e-4 : 0), ease, immediateRender: i === 0 },
+            a,
+          ),
+        );
+
+      // What was said: each word appears as it is heard, fillers dimmer.
+      tl.fromTo("#arabic-label", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out" }, 0.05);
+      document.querySelectorAll("#arabic-said .w").forEach((el) => {
+        const t = CLIP.start + Number(el.dataset.t);
+        const to = el.classList.contains("f") ? 0.6 : 1;
+        const d = el.classList.contains("j") ? 0.02 : 0.16;
+        tl.fromTo(el, { opacity: 0, y: 10, filter: "blur(5px)" }, { opacity: to, y: 0, filter: "blur(0px)", duration: d, ease: "power2.out" }, t);
+      });
+      // The key is let go: the words go, and Mochi's window comes up for the real wait.
+      // The words are gone before the window reaches them.
+      tl.fromTo("#arabic-say", { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in", immediateRender: false }, R);
+      tl.fromTo("#arabic-in", { y: 1000 }, { y: 0, duration: 0.6, ease: "expo.out" }, R + 0.15);
+      // Back out to the whole window: the next scene opens on the same window, on Home.
+      chain("#arabic-cam", [
+        [0, R, wide, wide, "none"],
+        [R, W + 0.4, wide, drift, "sine.inOut"],
+        [W + 0.4, W + 1.2, drift, card, "power2.inOut"],
+        [W + 1.2, W + 2.0, card, card, "none"],
+        [W + 2.0, W + 2.6, card, wide, "power2.inOut"],
+        [W + 2.6, 12, wide, wide, "none"],
+      ]);
+
+      // The voice's lines blur in whole; the status lines rise in; each goes as its time ends.
+      document.querySelectorAll('.title[id^="arabic-"], .status[id^="arabic-"], .credit[id^="arabic-"]').forEach((el) => {
+        const tin = Number(el.dataset.start);
+        const status = el.classList.contains("status");
+        const tout = tin + Number(el.dataset.duration) - (status ? 0.12 : 0.2);
+        if (status) {
+          tl.fromTo(`#${el.id} .line`, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.18, ease: "power2.out" }, tin);
+        } else {
+          tl.fromTo(`#${el.id} .line`, { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power2.out" }, tin);
+        }
+        tl.fromTo(
+          `#${el.id} .line`,
+          { opacity: 1, filter: "blur(0px)" },
+          { opacity: 0, filter: "blur(6px)", duration: status ? 0.12 : 0.15, ease: "power2.in", immediateRender: false },
+          tout,
+        );
+      });
+
+      window.__timelines["arabic"] = tl;
+    })();
+  </script>
+</template>

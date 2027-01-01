@@ -1,0 +1,4 @@
+# Vercel serves site/ as it is (vercel.json): nothing else is uploaded or built.
+/*
+!/site
+!/vercel.json

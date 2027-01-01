@@ -45,7 +45,7 @@
       id="root"
       data-composition-id="main"
       data-start="0"
-      data-duration="37"
+      data-duration="107.9"
       data-width="1920"
       data-height="1080"
     >
@@ -74,11 +74,55 @@
         data-height="1080"
       ></div>
       <div
+        id="ai"
+        data-composition-id="ai"
+        data-composition-src="compositions/ai.html"
+        data-start="27.5"
+        data-duration="10.5"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="english"
+        data-composition-id="english"
+        data-composition-src="compositions/english.html"
+        data-start="38"
+        data-duration="24"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="hindi"
+        data-composition-id="hindi"
+        data-composition-src="compositions/hindi.html"
+        data-start="62"
+        data-duration="20.9"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="arabic"
+        data-composition-id="arabic"
+        data-composition-src="compositions/arabic.html"
+        data-start="82.9"
+        data-duration="12"
+        data-track-index="0"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
         id="private"
         data-composition-id="private"
         data-composition-src="compositions/private.html"
-        data-start="27.5"
-        data-duration="4"
+        data-start="94.9"
+        data-duration="7"
         data-track-index="0"
         data-track-kind="graphics"
         data-width="1920"
@@ -88,19 +132,45 @@
         id="end"
         data-composition-id="end"
         data-composition-src="compositions/end.html"
-        data-variable-values='{"end-note": "Recorded on a Core i5 laptop. Text-to-speech voice, scripted keys, sped-up setup."}'
-        data-start="31.5"
-        data-duration="5.5"
+        data-variable-values='{"end-note": "Recorded on a Core i5 laptop. First scenes: dictated by text-to-speech, keys by script, setup sped up.", "end-note2": "Dictations: recordings run through Mochi, in windows it drew itself; each wait as measured."}'
+        data-start="101.9"
+        data-duration="6"
         data-track-index="0"
         data-track-kind="graphics"
         data-width="1920"
         data-height="1080"
       ></div>
-      <!--
-        Voiceover (../VOICEOVER.md): put the recording at assets/vo.wav, one file for the whole film,
-        starting at 0, then remove this comment's markers. Lane 2 holds voice only.
-      <audio id="vo" src="assets/vo.wav" data-start="0" data-duration="37" data-track-index="2" data-volume="1"></audio>
-      -->
+      <!-- Voice (film/VOICEOVER.md): narration on lane 2, the three dictations on lane 3. All cleaned to -16 LUFS. -->
+      <audio id="a-vo-01" src="assets/voice/vo-01.flac" data-start="0.55" data-duration="2.26" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-vo-02" src="assets/voice/vo-02.flac" data-start="3.5" data-duration="2.66" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-vo-03" src="assets/voice/vo-03.flac" data-start="10.5" data-duration="5.2" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-vo-04" src="assets/voice/vo-04.flac" data-start="27.75" data-duration="9.5" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-vo-05a" src="assets/voice/vo-05a.flac" data-start="38.3" data-duration="1.8" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-dict-en" src="assets/voice/dict-en.flac" data-start="40.3" data-duration="13.85" data-track-index="3" data-volume="1"></audio>
+      <audio id="a-vo-05b" src="assets/voice/vo-05b.flac" data-start="58.2" data-duration="3.14" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-vo-06" src="assets/voice/vo-06.flac" data-start="62.3" data-duration="1.47" data-track-index="2" data-volume="1"></audio>
+      <!-- The Hindi dictation skips 4.05-9.68 s of the recording behind a dip (compositions/hindi.html); both cuts sit in silence. -->
+      <audio id="a-dict-hi" src="assets/voice/dict-hi.flac" data-start="64" data-duration="4.05" data-track-index="3" data-volume="1"></audio>
+      <audio id="a-dict-hi-2" src="assets/voice/dict-hi.flac" data-start="68.15" data-media-start="9.68" data-duration="4.35" data-track-index="3" data-volume="1"></audio>
+      <audio id="a-vo-07" src="assets/voice/vo-07.flac" data-start="83.2" data-duration="1.36" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-dict-ar" src="assets/voice/dict-ar.flac" data-start="84.7" data-duration="5.38" data-track-index="3" data-volume="1"></audio>
+      <audio id="a-vo-08" src="assets/voice/vo-08.flac" data-start="95.2" data-duration="6.04" data-track-index="2" data-volume="1"></audio>
+      <audio id="a-vo-09" src="assets/voice/vo-09.flac" data-start="102.25" data-duration="4" data-track-index="2" data-volume="1"></audio>
+      <!-- Mochi's own cues (app/win_input.c): rising when it starts listening, falling when it stops. -->
+      <audio id="a-cue-talk-on" src="assets/sfx/cue-start.flac" data-start="0.1" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-talk-off" src="assets/sfx/cue-stop.flac" data-start="3.43" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-try-on" src="assets/sfx/cue-start.flac" data-start="18.867" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-try-off" src="assets/sfx/cue-stop.flac" data-start="21.453" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-en-on" src="assets/sfx/cue-start.flac" data-start="40.2" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-en-off" src="assets/sfx/cue-stop.flac" data-start="54.15" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-hi-on" src="assets/sfx/cue-start.flac" data-start="63.9" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-hi-off" src="assets/sfx/cue-stop.flac" data-start="72.5" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-ar-on" src="assets/sfx/cue-start.flac" data-start="84.6" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-ar-off" src="assets/sfx/cue-stop.flac" data-start="90.08" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <!-- Music: a four-bar phrase of HeyGen catalog track edd2667d8d94438ca93dd4ee75f9589a, looped to the film's
+           length (film/README.md). Full (0.45) in the gaps and the waits, about
+           10 dB down under every voice (0.135, near the 0.14 a bed under a voice sits at). -->
+      <audio id="a-music" src="assets/bgm/bed.flac" data-start="0" data-duration="107.9" data-track-index="5" data-volume="0.45" data-fade-in="0.6" data-fade-out="2.4" data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1},{"t":0.3,"v":1},{"t":0.55,"v":0.3},{"t":6.46,"v":0.3},{"t":7.06,"v":1},{"t":10.25,"v":1},{"t":10.5,"v":0.3},{"t":16.0,"v":0.3},{"t":16.6,"v":1},{"t":27.5,"v":1},{"t":27.75,"v":0.3},{"t":54.45,"v":0.3},{"t":55.05,"v":1},{"t":57.95,"v":1},{"t":58.2,"v":0.3},{"t":72.8,"v":0.3},{"t":73.4,"v":1},{"t":82.95,"v":1},{"t":83.2,"v":0.3},{"t":90.38,"v":0.3},{"t":90.98,"v":1},{"t":94.95,"v":1},{"t":95.2,"v":0.3},{"t":106.55,"v":0.3},{"t":107.15,"v":1}]}]}'></audio>
     </div>
     <script>
       window.__timelines = window.__timelines || {};
