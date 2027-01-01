@@ -1,0 +1,67 @@
+/// Mochi, drawn from assets/avatar/mochi.json: a squat rice-cake dome with a sakura leaf and
+/// two pill eyes. The outline is the JSON path flattened to line segments (0..100 box).
+namespace mochi
+
+pub fn mascot_body() -> Vec<f32> { [50.0, 30.0, 57.66, 30.73, 64.8, 32.81, 71.25, 36.12, 76.88, 40.5, 81.51, 45.82, 85.02, 51.94, 87.23, 58.71, 88.0, 66.0, 87.05, 72.34, 84.37, 77.41, 80.25, 81.25, 74.96, 83.93, 68.79, 85.49, 62.0, 86.0, 38.0, 86.0, 31.21, 85.49, 25.04, 83.93, 19.75, 81.25, 15.63, 77.41, 12.95, 72.34, 12.0, 66.0, 12.77, 58.71, 14.98, 51.94, 18.49, 45.82, 23.12, 40.5, 28.75, 36.12, 35.2, 32.81, 42.34, 30.73] }
+
+pub fn mascot_leaf() -> Vec<f32> { [56.0, 36.0, 56.46, 31.61, 57.78, 27.47, 59.9, 23.66, 62.75, 20.25, 66.25, 17.31, 70.34, 14.91, 74.95, 13.11, 80.0, 12.0, 82.59, 12.15, 84.07, 13.52, 84.0, 16.0, 82.31, 20.39, 80.25, 24.53, 77.81, 28.34, 75.0, 31.75, 71.81, 34.69, 68.25, 37.09, 64.31, 38.89, 60.0, 40.0, 58.07, 39.63, 56.59, 38.37] }
+
+/// Eye pair from the JSON: center (50, 57), spacing 18, scale 1.2 (pills 4.8 x 13.2).
+pub const EYE_X: f32 = 50.0
+pub const EYE_Y: f32 = 57.0
+pub const EYE_GAP: f32 = 18.0
+pub const EYE_W: f32 = 4.8
+pub const EYE_H: f32 = 13.2
+
+/// Paint Mochi in a `size`-point square at (ox, oy). `t_ns` drives a blink every 4.2 s; `lively`
+/// adds a slow bob while Mochi listens. The caller picks the body, leaf, and eye colors.
+pub fn paint_mascot(mut c: ui.canvas.Ctx, t_ns: u64, ox: f32, oy: f32, size: f32, body: ui.Color, leaf: ui.Color, eye: ui.Color, lively: bool) {
+    let s = size / 100.0
+    let bob: f32 = 0.0
+    if lively {
+        let phase = (t_ns % 1200000000u64).to_f32() / 1200000000.0
+        bob = 2.0 * std.f32.sin(phase * 2.0 * std.f32.PI)
+    }
+    let y0 = oy + bob * s
+    paint_blob(mut c, mascot_leaf(), ox, y0, s, leaf)
+    paint_blob(mut c, mascot_body(), ox, y0, s, body)
+    let blink = t_ns % 4200000000u64 < 140000000u64
+    let h: f32 = if blink { EYE_W } else { EYE_H }
+    let half = (h - EYE_W) * 0.5 * s + 0.01
+    let st = ui.canvas.StrokeStyle { width: EYE_W * s, ink: eye, caps: ui.CAP_ROUND }
+    let ey = y0 + EYE_Y * s
+    let lx = ox + (EYE_X - EYE_GAP * 0.5) * s
+    let rx = ox + (EYE_X + EYE_GAP * 0.5) * s
+    c.line(ui.canvas.Pt.new(lx, ey - half), ui.canvas.Pt.new(lx, ey + half), st)
+    c.line(ui.canvas.Pt.new(rx, ey - half), ui.canvas.Pt.new(rx, ey + half), st)
+}
+
+/// Fill a star-shaped outline with a triangle fan from its centroid. The spokes (edges AB and
+/// CA of each triangle) get exact coverage so neighbors meet without seams; the rim keeps AA.
+priv fn paint_blob(mut c: ui.canvas.Ctx, pts: Vec<f32>, ox: f32, oy: f32, s: f32, ink: ui.Color) {
+    let n = pts.len() / 2
+    if n < 3 { return }
+    let cx: f32 = 0.0
+    let cy: f32 = 0.0
+    for i in 0u64..n {
+        cx += pts[2 * i]
+        cy += pts[2 * i + 1]
+    }
+    let center = ui.canvas.Pt.new(ox + cx / n.to_f32() * s, oy + cy / n.to_f32() * s)
+    for i in 0u64..n {
+        let j = (i + 1) % n
+        let a = ui.canvas.Pt.new(ox + pts[2 * i] * s, oy + pts[2 * i + 1] * s)
+        let b = ui.canvas.Pt.new(ox + pts[2 * j] * s, oy + pts[2 * j + 1] * s)
+        c.tri_solid(center, a, b, ink, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA)
+    }
+}
+
+test "mascot outline stays inside the avatar safe area" {
+    let b = mascot_body()
+    let l = mascot_leaf()
+    assert b.len() % 2 == 0 && l.len() % 2 == 0
+    for v in b { assert v >= 8.0 && v <= 92.0 }
+    for v in l { assert v >= 8.0 && v <= 92.0 }
+    // both fans fit one canvas: 128 triangles
+    assert b.len() / 2 + l.len() / 2 < 128
+}

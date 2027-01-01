@@ -1,44 +1,152 @@
-// Windows hold-to-talk hook and clipboard paste for Mochi.
+// Windows talk keys, hands-free, paste-last hotkeys, clipboard paste, start at sign-in.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 
+static int tb_utf8_to_wide(const uint8_t *s, size_t n, wchar_t **out, size_t *out_n);
+
 static HHOOK tb_hook;
 static HANDLE tb_hook_thread;
 static DWORD tb_hook_tid;
-static volatile LONG tb_ctrl;
-static volatile LONG tb_win;
-static volatile LONG tb_hold;
-static volatile LONG tb_escape;
-static volatile LONG tb_hold_edge; // 1 start, 2 end
+
+// Talk keys: 0 Ctrl+Win (default), 1 Right Ctrl, 2 Caps Lock (swallowed so it never toggles).
+static volatile LONG tb_preset;
+static volatile LONG tb_active;   // a dictation session is running
+static int tb_locked;             // hands-free: keep listening after the keys are released
+static int tb_combo;              // talk keys currently down
+static int k_lctrl, k_rctrl, k_lwin, k_rwin, k_lalt, k_ralt, k_lshift, k_rshift, k_caps;
+static int tb_eat_space, tb_eat_z, tb_eat_x;
+
+#define TB_WM_MASK (WM_APP + 7)
+
+// Poll codes: 1 start, 2 end, 3 cancel (Esc), 4 still listening, 5 paste last, 6 hands-free on,
+// 7 copy last, 8 quiet cancel (another shortcut was pressed with the talk keys).
+static CRITICAL_SECTION tb_q_lock;
+static int tb_q_ready;
+static int32_t tb_q[32];
+static int tb_q_head, tb_q_len;
+
+static void tb_q_push(int32_t ev) {
+    EnterCriticalSection(&tb_q_lock);
+    if (tb_q_len < 32) {
+        tb_q[(tb_q_head + tb_q_len) % 32] = ev;
+        tb_q_len++;
+    }
+    LeaveCriticalSection(&tb_q_lock);
+}
+
+static int32_t tb_q_pop(void) {
+    int32_t ev = 0;
+    if (!tb_q_ready) return 0;
+    EnterCriticalSection(&tb_q_lock);
+    if (tb_q_len > 0) {
+        ev = tb_q[tb_q_head];
+        tb_q_head = (tb_q_head + 1) % 32;
+        tb_q_len--;
+    }
+    LeaveCriticalSection(&tb_q_lock);
+    return ev;
+}
+
+static int tb_combo_now(void) {
+    switch (tb_preset) {
+    case 1: return k_rctrl;
+    case 2: return k_caps;
+    default: return (k_lctrl || k_rctrl) && (k_lwin || k_rwin);
+    }
+}
+
+static int tb_is_modifier(DWORD vk) {
+    switch (vk) {
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_LWIN: case VK_RWIN:
+    case VK_MENU: case VK_LMENU: case VK_RMENU:
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+    case VK_CAPITAL:
+        return 1;
+    }
+    return 0;
+}
 
 static LRESULT CALLBACK tb_ll_key(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION) {
-        KBDLLHOOKSTRUCT *k = (KBDLLHOOKSTRUCT *)lp;
-        int down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
-        int up = (wp == WM_KEYUP || wp == WM_SYSKEYUP);
-        if (k->vkCode == VK_CONTROL || k->vkCode == VK_LCONTROL || k->vkCode == VK_RCONTROL) {
-            if (down) InterlockedExchange(&tb_ctrl, 1);
-            if (up) InterlockedExchange(&tb_ctrl, 0);
+    if (code != HC_ACTION) return CallNextHookEx(tb_hook, code, wp, lp);
+    KBDLLHOOKSTRUCT *k = (KBDLLHOOKSTRUCT *)lp;
+    if (k->flags & LLKHF_INJECTED) return CallNextHookEx(tb_hook, code, wp, lp);
+    int down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
+    int up = (wp == WM_KEYUP || wp == WM_SYSKEYUP);
+    if (!down && !up) return CallNextHookEx(tb_hook, code, wp, lp);
+    DWORD vk = k->vkCode;
+    int eat = 0;
+    switch (vk) {
+    case VK_CONTROL: case VK_LCONTROL: k_lctrl = down; break;
+    case VK_RCONTROL: k_rctrl = down; break;
+    case VK_LWIN: k_lwin = down; break;
+    case VK_RWIN: k_rwin = down; break;
+    case VK_MENU: case VK_LMENU: k_lalt = down; break;
+    case VK_RMENU: k_ralt = down; break;
+    case VK_SHIFT: case VK_LSHIFT: k_lshift = down; break;
+    case VK_RSHIFT: k_rshift = down; break;
+    case VK_CAPITAL: k_caps = down; if (tb_preset == 2) eat = 1; break;
+    }
+    int combo = tb_combo_now();
+    if (combo && !tb_combo) {
+        tb_combo = 1;
+        if (!tb_active) {
+            InterlockedExchange(&tb_active, 1);
+            tb_locked = 0;
+            tb_q_push(1);
+        } else if (tb_locked) {
+            InterlockedExchange(&tb_active, 0);
+            tb_locked = 0;
+            tb_q_push(2);
         }
-        if (k->vkCode == VK_LWIN || k->vkCode == VK_RWIN) {
-            if (down) InterlockedExchange(&tb_win, 1);
-            if (up) InterlockedExchange(&tb_win, 0);
-        }
-        if (k->vkCode == VK_ESCAPE && down) InterlockedExchange(&tb_escape, 1);
-        int both = tb_ctrl && tb_win;
-        if (both && !tb_hold) {
-            InterlockedExchange(&tb_hold, 1);
-            InterlockedExchange(&tb_hold_edge, 1);
-        } else if (!both && tb_hold) {
-            InterlockedExchange(&tb_hold, 0);
-            InterlockedExchange(&tb_hold_edge, 2);
+        // Tap an unassigned key while Win is down so releasing Win does not open Start.
+        if (tb_preset == 0 && tb_hook_tid) PostThreadMessageA(tb_hook_tid, TB_WM_MASK, 0, 0);
+    } else if (!combo && tb_combo) {
+        tb_combo = 0;
+        if (tb_active && !tb_locked) {
+            InterlockedExchange(&tb_active, 0);
+            tb_q_push(2);
         }
     }
+    if (vk == VK_SPACE) {
+        if (down && tb_combo && tb_active && !tb_locked) {
+            tb_locked = 1;
+            tb_eat_space = 1;
+            tb_q_push(6);
+            eat = 1;
+        } else if (tb_eat_space) {
+            eat = 1;
+            if (up) tb_eat_space = 0;
+        }
+    } else if (vk == VK_ESCAPE) {
+        if (down && tb_active) {
+            InterlockedExchange(&tb_active, 0);
+            tb_locked = 0;
+            tb_q_push(3);
+        }
+    } else if (down && tb_active && !tb_locked && tb_combo && !tb_is_modifier(vk)) {
+        // Ctrl+Win+D and friends belong to Windows: drop this session quietly.
+        InterlockedExchange(&tb_active, 0);
+        tb_q_push(8);
+    }
+    int alt = k_lalt || k_ralt;
+    int shift = k_lshift || k_rshift;
+    if (vk == 'Z') {
+        if (down && alt && shift && !tb_eat_z) { tb_eat_z = 1; tb_q_push(5); }
+        if (tb_eat_z) { eat = 1; if (up) tb_eat_z = 0; }
+    }
+    if (vk == 'X') {
+        if (down && alt && shift && !tb_eat_x) { tb_eat_x = 1; tb_q_push(7); }
+        if (tb_eat_x) { eat = 1; if (up) tb_eat_x = 0; }
+    }
+    if (eat) return 1;
     return CallNextHookEx(tb_hook, code, wp, lp);
 }
+
+static void tb_send_vk(WORD vk, int up);
 
 static DWORD WINAPI tb_hook_main(LPVOID unused) {
     (void)unused;
@@ -46,6 +154,11 @@ static DWORD WINAPI tb_hook_main(LPVOID unused) {
     tb_hook = SetWindowsHookExA(WH_KEYBOARD_LL, tb_ll_key, GetModuleHandleA(NULL), 0);
     MSG msg;
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (msg.hwnd == NULL && msg.message == TB_WM_MASK) {
+            tb_send_vk(0xE8, 0);
+            tb_send_vk(0xE8, 1);
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
@@ -58,7 +171,12 @@ static DWORD WINAPI tb_hook_main(LPVOID unused) {
 
 int32_t ms_hook_start(void) {
     if (tb_hook_thread) return 0;
-    tb_ctrl = tb_win = tb_hold = tb_escape = tb_hold_edge = 0;
+    if (!tb_q_ready) { InitializeCriticalSection(&tb_q_lock); tb_q_ready = 1; }
+    tb_active = 0;
+    tb_locked = tb_combo = 0;
+    tb_q_head = tb_q_len = 0;
+    k_lctrl = k_rctrl = k_lwin = k_rwin = k_lalt = k_ralt = k_lshift = k_rshift = k_caps = 0;
+    tb_eat_space = tb_eat_z = tb_eat_x = 0;
     tb_hook_thread = CreateThread(NULL, 0, tb_hook_main, NULL, 0, NULL);
     return tb_hook_thread ? 0 : -1;
 }
@@ -74,14 +192,60 @@ int32_t ms_hook_stop(void) {
     return 0;
 }
 
-// 0 none, 1 hold started, 2 hold ended, 3 escape, 4 still holding
-int32_t ms_hook_poll(void) {
-    if (InterlockedExchange(&tb_escape, 0)) return 3;
-    LONG edge = InterlockedExchange(&tb_hold_edge, 0);
-    if (edge == 1) return 1;
-    if (edge == 2) return 2;
-    if (tb_hold) return 4;
+int32_t ms_hook_config(int32_t preset) {
+    if (preset < 0 || preset > 2) preset = 0;
+    InterlockedExchange(&tb_preset, preset);
     return 0;
+}
+
+// End the running session from the app (hands-free time limit, stop button).
+int32_t ms_hook_reset(void) {
+    InterlockedExchange(&tb_active, 0);
+    tb_locked = 0;
+    return 0;
+}
+
+int32_t ms_hook_poll(void) {
+    int32_t ev = tb_q_pop();
+    if (ev) return ev;
+    return tb_active ? 4 : 0;
+}
+
+uint64_t ms_exe_path(uint8_t *dst, size_t len) {
+    wchar_t w[2048];
+    DWORD n = GetModuleFileNameW(NULL, w, 2048);
+    if (n == 0 || n >= 2048) return 0;
+    int u = WideCharToMultiByte(CP_UTF8, 0, w, (int)n, (char *)dst, (int)len, NULL, NULL);
+    return u > 0 ? (uint64_t)u : 0;
+}
+
+// Start at sign-in: HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Mochi.
+int32_t ms_autostart(int32_t on, const uint8_t *path, size_t n) {
+    const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    if (!on) {
+        LSTATUS r = RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"Mochi");
+        return (r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND) ? 0 : -1;
+    }
+    wchar_t *w = NULL;
+    size_t wn = 0;
+    if (tb_utf8_to_wide(path, n, &w, &wn) != 0) return -1;
+    wchar_t *q = (wchar_t *)malloc((wn + 3) * sizeof(wchar_t));
+    if (!q) { free(w); return -1; }
+    q[0] = L'"';
+    memcpy(q + 1, w, wn * sizeof(wchar_t));
+    q[wn + 1] = L'"';
+    q[wn + 2] = 0;
+    LSTATUS r = RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Mochi", REG_SZ, q, (DWORD)((wn + 3) * sizeof(wchar_t)));
+    free(q);
+    free(w);
+    return r == ERROR_SUCCESS ? 0 : -1;
+}
+
+int32_t ms_autostart_on(void) {
+    wchar_t buf[2048];
+    DWORD sz = sizeof(buf);
+    LSTATUS r = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Mochi", RRF_RT_REG_SZ, NULL, buf, &sz);
+    return r == ERROR_SUCCESS ? 1 : 0;
 }
 
 static int tb_utf8_to_wide(const uint8_t *s, size_t n, wchar_t **out, size_t *out_n) {

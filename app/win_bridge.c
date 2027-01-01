@@ -308,6 +308,24 @@ uint64_t tb_mic_read(uint8_t *dst, size_t len) {
     return 0;
 }
 
+// Non-blocking read for the UI thread: 0 when nothing is buffered yet, UINT64_MAX once stopped.
+uint64_t tb_mic_poll(uint8_t *dst, size_t len) {
+    tb_mic_lock_init();
+    if (tb_mic_stopped && tb_mic_len == 0) return UINT64_MAX;
+    EnterCriticalSection(&tb_mic_lock);
+    size_t have = tb_mic_len * sizeof(float);
+    size_t n = have < len ? have : len;
+    n -= n % sizeof(float);
+    if (n > 0) {
+        memcpy(dst, tb_mic_buf, n);
+        size_t frames = n / sizeof(float);
+        memmove(tb_mic_buf, tb_mic_buf + frames, (tb_mic_len - frames) * sizeof(float));
+        tb_mic_len -= frames;
+    }
+    LeaveCriticalSection(&tb_mic_lock);
+    return n;
+}
+
 int32_t tb_mic_stop(void) {
     if (tb_mic_stop_ev) SetEvent(tb_mic_stop_ev);
     if (tb_mic_thread) {

@@ -5,48 +5,53 @@ pub struct Pack {
     pub id: str
     pub codes: Vec<str>
     pub names: Vec<str>
+    /// Download size of `ID.tzf.gz` in bytes (Hugging Face `X-Linked-Size`, January 2027).
+    pub gz: u64 = 0
 }
+
+/// Download sizes of the helpers every pack needs: VAD, tinylid, tinypar.
+pub const HELPERS_GZ: u64 = 6529683
 
 pub fn catalog() -> Vec<Pack> {
     let out: Vec<Pack> = []
-    out.push(Pack { id: "en-ru-uk", codes: ["en", "ru", "uk"], names: ["English", "Russian", "Ukrainian"] })
-    out.push(Pack { id: "en-es-it-pt", codes: ["en", "es", "it", "pt"], names: ["English", "Spanish", "Italian", "Portuguese"] })
-    out.push(Pack { id: "en-fa", codes: ["en", "fa"], names: ["English", "Persian"] })
-    out.push(Pack { id: "en-km", codes: ["en", "km"], names: ["English", "Khmer"] })
-    out.push(Pack { id: "hi-mr-ur", codes: ["hi", "hi-Deva", "mr", "mr-Deva", "ur"], names: ["Hindi", "Hindi (Devanagari)", "Marathi", "Marathi (Devanagari)", "Urdu"] })
-    out.push(Pack { id: "fr-de", codes: ["fr", "de"], names: ["French", "German"] })
-    out.push(Pack { id: "ar", codes: ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"], names: ["Arabic", "Arabic (EG)", "Arabic (Levantine)", "Arabic (Gulf)", "Arabic (IQ)", "Arabic (MA)", "Arabic (DZ)", "Arabic (TN)", "Arabic (LY)", "Arabic (SD)", "Arabic (YE)", "Arabic (MR)"] })
-    out.push(Pack { id: "zh", codes: ["zh-Hans", "zh-Hant"], names: ["Chinese (Simplified)", "Chinese (Traditional)"] })
-    out.push(Pack { id: "ja", codes: ["ja", "ja-Hira", "ja-Kana"], names: ["Japanese", "Japanese (Hiragana)", "Japanese (Katakana)"] })
-    out.push(Pack { id: "ta-te-kn-ml", codes: ["ta", "te", "kn", "ml"], names: ["Tamil", "Telugu", "Kannada", "Malayalam"] })
-    out.push(Pack { id: "tr-az", codes: ["tr", "az"], names: ["Turkish", "Azerbaijani"] })
-    out.push(Pack { id: "id-ms", codes: ["id", "ms"], names: ["Indonesian", "Malay"] })
-    out.push(Pack { id: "pl-cs-sk", codes: ["pl", "cs", "sk"], names: ["Polish", "Czech", "Slovak"] })
-    out.push(Pack { id: "th-lo", codes: ["th", "lo"], names: ["Thai", "Lao"] })
-    out.push(Pack { id: "vi", codes: ["vi"], names: ["Vietnamese"] })
-    out.push(Pack { id: "ko", codes: ["ko"], names: ["Korean"] })
-    out.push(Pack { id: "fa", codes: ["fa"], names: ["Persian"] })
-    out.push(Pack { id: "yue", codes: ["yue"], names: ["Cantonese"] })
-    out.push(Pack { id: "bn", codes: ["bn"], names: ["Bengali"] })
-    out.push(Pack { id: "gu-bn-pa-si-or-as", codes: ["gu", "bn", "pa", "si", "or", "as"], names: ["Gujarati", "Bengali", "Punjabi", "Sinhala", "Odia", "Assamese"] })
-    out.push(Pack { id: "nl-sv-no-da-is-af", codes: ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"], names: ["Dutch", "Swedish", "Norwegian Bokmål", "Norwegian Nynorsk", "Danish", "Icelandic", "Afrikaans"] })
-    out.push(Pack { id: "bg-sr-hr-bs-sl-mk", codes: ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"], names: ["Bulgarian", "Serbian", "Serbian (Latin)", "Croatian", "Bosnian", "Slovenian", "Macedonian"] })
-    out.push(Pack { id: "ro-sq", codes: ["ro", "sq"], names: ["Romanian", "Albanian"] })
-    out.push(Pack { id: "hu-fi-et", codes: ["hu", "fi", "et"], names: ["Hungarian", "Finnish", "Estonian"] })
-    out.push(Pack { id: "kk-ky", codes: ["kk", "ky"], names: ["Kazakh", "Kyrgyz"] })
-    out.push(Pack { id: "ka-hy", codes: ["ka", "hy"], names: ["Georgian", "Armenian"] })
-    out.push(Pack { id: "ku", codes: ["ku-Kurmanji", "ku-Sorani"], names: ["Kurdish (Kurmanji)", "Kurdish (Sorani)"] })
-    out.push(Pack { id: "lt-lv", codes: ["lt", "lv"], names: ["Lithuanian", "Latvian"] })
-    out.push(Pack { id: "tt-ba", codes: ["tt", "ba"], names: ["Tatar", "Bashkir"] })
-    out.push(Pack { id: "uz", codes: ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"], names: ["English", "Uzbek (Latin)", "Uzbek (Latin, Russian)", "Uzbek (Cyrillic)"] })
-    out.push(Pack { id: "mn", codes: ["mn"], names: ["Mongolian"] })
-    out.push(Pack { id: "tg", codes: ["tg"], names: ["Tajik"] })
-    out.push(Pack { id: "tk", codes: ["tk"], names: ["Turkmen"] })
-    out.push(Pack { id: "be", codes: ["be"], names: ["Belarusian"] })
-    out.push(Pack { id: "el", codes: ["el"], names: ["Greek"] })
-    out.push(Pack { id: "my", codes: ["my"], names: ["Burmese"] })
-    out.push(Pack { id: "am", codes: ["am"], names: ["Amharic"] })
-    out.push(Pack { id: "he", codes: ["he"], names: ["Hebrew"] })
+    out.push(Pack { id: "en-ru-uk", codes: ["en", "ru", "uk"], names: ["English", "Russian", "Ukrainian"], gz: 33400935 })
+    out.push(Pack { id: "en-es-it-pt", codes: ["en", "es", "it", "pt"], names: ["English", "Spanish", "Italian", "Portuguese"], gz: 32201841 })
+    out.push(Pack { id: "en-fa", codes: ["en", "fa"], names: ["English", "Persian"], gz: 30111631 })
+    out.push(Pack { id: "en-km", codes: ["en", "km"], names: ["English", "Khmer"], gz: 30127841 })
+    out.push(Pack { id: "hi-mr-ur", codes: ["hi", "hi-Deva", "mr", "mr-Deva", "ur"], names: ["Hindi", "Hindi (Devanagari)", "Marathi", "Marathi (Devanagari)", "Urdu"], gz: 31845582 })
+    out.push(Pack { id: "fr-de", codes: ["fr", "de"], names: ["French", "German"], gz: 32274593 })
+    out.push(Pack { id: "ar", codes: ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"], names: ["Arabic", "Arabic (EG)", "Arabic (Levantine)", "Arabic (Gulf)", "Arabic (IQ)", "Arabic (MA)", "Arabic (DZ)", "Arabic (TN)", "Arabic (LY)", "Arabic (SD)", "Arabic (YE)", "Arabic (MR)"], gz: 31288180 })
+    out.push(Pack { id: "zh", codes: ["zh-Hans", "zh-Hant"], names: ["Chinese (Simplified)", "Chinese (Traditional)"], gz: 37248428 })
+    out.push(Pack { id: "ja", codes: ["ja", "ja-Hira", "ja-Kana"], names: ["Japanese", "Japanese (Hiragana)", "Japanese (Katakana)"], gz: 38764152 })
+    out.push(Pack { id: "ta-te-kn-ml", codes: ["ta", "te", "kn", "ml"], names: ["Tamil", "Telugu", "Kannada", "Malayalam"], gz: 38749394 })
+    out.push(Pack { id: "tr-az", codes: ["tr", "az"], names: ["Turkish", "Azerbaijani"], gz: 31313496 })
+    out.push(Pack { id: "id-ms", codes: ["id", "ms"], names: ["Indonesian", "Malay"], gz: 31307736 })
+    out.push(Pack { id: "pl-cs-sk", codes: ["pl", "cs", "sk"], names: ["Polish", "Czech", "Slovak"], gz: 31813763 })
+    out.push(Pack { id: "th-lo", codes: ["th", "lo"], names: ["Thai", "Lao"], gz: 36804870 })
+    out.push(Pack { id: "vi", codes: ["vi"], names: ["Vietnamese"], gz: 36794068 })
+    out.push(Pack { id: "ko", codes: ["ko"], names: ["Korean"], gz: 37771646 })
+    out.push(Pack { id: "fa", codes: ["fa"], names: ["Persian"], gz: 35815690 })
+    out.push(Pack { id: "yue", codes: ["yue"], names: ["Cantonese"], gz: 39728127 })
+    out.push(Pack { id: "bn", codes: ["bn"], names: ["Bengali"], gz: 35834382 })
+    out.push(Pack { id: "gu-bn-pa-si-or-as", codes: ["gu", "bn", "pa", "si", "or", "as"], names: ["Gujarati", "Bengali", "Punjabi", "Sinhala", "Odia", "Assamese"], gz: 38290793 })
+    out.push(Pack { id: "nl-sv-no-da-is-af", codes: ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"], names: ["Dutch", "Swedish", "Norwegian Bokmål", "Norwegian Nynorsk", "Danish", "Icelandic", "Afrikaans"], gz: 38278216 })
+    out.push(Pack { id: "bg-sr-hr-bs-sl-mk", codes: ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"], names: ["Bulgarian", "Serbian", "Serbian (Latin)", "Croatian", "Bosnian", "Slovenian", "Macedonian"], gz: 36792910 })
+    out.push(Pack { id: "ro-sq", codes: ["ro", "sq"], names: ["Romanian", "Albanian"], gz: 36809390 })
+    out.push(Pack { id: "hu-fi-et", codes: ["hu", "fi", "et"], names: ["Hungarian", "Finnish", "Estonian"], gz: 37774766 })
+    out.push(Pack { id: "kk-ky", codes: ["kk", "ky"], names: ["Kazakh", "Kyrgyz"], gz: 37766858 })
+    out.push(Pack { id: "ka-hy", codes: ["ka", "hy"], names: ["Georgian", "Armenian"], gz: 36813389 })
+    out.push(Pack { id: "ku", codes: ["ku-Kurmanji", "ku-Sorani"], names: ["Kurdish (Kurmanji)", "Kurdish (Sorani)"], gz: 36787158 })
+    out.push(Pack { id: "lt-lv", codes: ["lt", "lv"], names: ["Lithuanian", "Latvian"], gz: 36807639 })
+    out.push(Pack { id: "tt-ba", codes: ["tt", "ba"], names: ["Tatar", "Bashkir"], gz: 37754681 })
+    out.push(Pack { id: "uz", codes: ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"], names: ["English", "Uzbek (Latin)", "Uzbek (Latin, Russian)", "Uzbek (Cyrillic)"], gz: 34192838 })
+    out.push(Pack { id: "mn", codes: ["mn"], names: ["Mongolian"], gz: 36715471 })
+    out.push(Pack { id: "tg", codes: ["tg"], names: ["Tajik"], gz: 36742394 })
+    out.push(Pack { id: "tk", codes: ["tk"], names: ["Turkmen"], gz: 36778359 })
+    out.push(Pack { id: "be", codes: ["be"], names: ["Belarusian"], gz: 36771925 })
+    out.push(Pack { id: "el", codes: ["el"], names: ["Greek"], gz: 35845004 })
+    out.push(Pack { id: "my", codes: ["my"], names: ["Burmese"], gz: 35838550 })
+    out.push(Pack { id: "am", codes: ["am"], names: ["Amharic"], gz: 36730123 })
+    out.push(Pack { id: "he", codes: ["he"], names: ["Hebrew"], gz: 37799563 })
     out
 }
 
@@ -95,4 +100,33 @@ test "catalog lists census bokmal and uzbek" {
     assert t.contains("no-Bokmål")
     assert t.contains("uz-Cyrl")
     assert t.contains("ja-Hira")
+}
+
+/// The pack's download size, or 0 for an unknown id.
+pub fn pack_gz(id: str) -> u64 {
+    for p in catalog() {
+        if p.id == id { return p.gz }
+    }
+    0
+}
+
+/// Human size for the UI: "33 MB", "6.5 MB", "812 KB".
+pub fn human_bytes(n: u64) -> str {
+    if n >= 10000000 { return "${(n + 500000) / 1000000} MB" }
+    if n >= 1000000 {
+        let tenths = (n + 50000) / 100000
+        return "${tenths / 10}.${tenths % 10} MB"
+    }
+    "${(n + 500) / 1000} KB"
+}
+
+test "every pack has a download size" {
+    for p in catalog() { assert p.gz > 20000000 }
+    assert pack_gz("en-ru-uk") == 33400935
+}
+
+test "human sizes" {
+    assert human_bytes(33400935) == "33 MB"
+    assert human_bytes(6529683) == "6.5 MB"
+    assert human_bytes(714826) == "715 KB"
 }

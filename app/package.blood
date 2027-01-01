@@ -8,6 +8,7 @@ Package {
         Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
     ]
     ffi: Ffi {
         symbols: ["tb_*", "ms_*"]
@@ -15,7 +16,7 @@ Package {
             c_sources: ["win_bridge.c", "win_input.c"]
             include_dirs: ["."]
             c_flags: ["-O2"]
-            libs: ["ole32", "winmm", "user32"]
+            libs: ["ole32", "winmm", "user32", "advapi32"]
         }
         macos: Link {
             c_sources: ["metal_bridge.m", "mac_input.m"]

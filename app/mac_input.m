@@ -1,4 +1,4 @@
-// macOS hold-to-talk (Control+Option), clipboard, and paste for Mochi.
+// macOS talk keys, hands-free, paste-last hotkeys, clipboard paste, start at login.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
@@ -6,16 +6,57 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <limits.h>
+#include <mach-o/dyld.h>
+#include <os/lock.h>
 
 static CFMachPortRef tb_tap;
 static CFRunLoopSourceRef tb_tap_src;
-static volatile int tb_ctrl;
-static volatile int tb_opt;
-static volatile int tb_hold;
-static volatile int tb_escape;
-static volatile int tb_hold_edge;
 
-static int tb_mod_down(CGEventFlags f, CGEventFlags bit) { return (f & bit) ? 1 : 0; }
+// Talk keys: 0 Control+Option (default), 1 fn (set the Globe key to "Do Nothing"), 2 Right Command.
+static volatile int tb_preset;
+static volatile int tb_active;    // a dictation session is running
+static int tb_locked;             // hands-free: keep listening after the keys are released
+static int tb_combo;
+static int tb_fn;
+static int tb_eat_space, tb_eat_v, tb_eat_c;
+
+#define TB_RCMD 0x00000010ULL     // NX_DEVICERCMDKEYMASK
+
+// Poll codes: 1 start, 2 end, 3 cancel (Esc), 4 still listening, 5 paste last, 6 hands-free on,
+// 7 copy last, 8 quiet cancel (another shortcut was pressed with the talk keys).
+static os_unfair_lock tb_q_lock = OS_UNFAIR_LOCK_INIT;
+static int32_t tb_q[32];
+static int tb_q_head, tb_q_len;
+
+static void tb_q_push(int32_t ev) {
+    os_unfair_lock_lock(&tb_q_lock);
+    if (tb_q_len < 32) {
+        tb_q[(tb_q_head + tb_q_len) % 32] = ev;
+        tb_q_len++;
+    }
+    os_unfair_lock_unlock(&tb_q_lock);
+}
+
+static int32_t tb_q_pop(void) {
+    int32_t ev = 0;
+    os_unfair_lock_lock(&tb_q_lock);
+    if (tb_q_len > 0) {
+        ev = tb_q[tb_q_head];
+        tb_q_head = (tb_q_head + 1) % 32;
+        tb_q_len--;
+    }
+    os_unfair_lock_unlock(&tb_q_lock);
+    return ev;
+}
+
+static int tb_combo_now(CGEventFlags f) {
+    switch (tb_preset) {
+    case 1: return tb_fn;
+    case 2: return (f & TB_RCMD) ? 1 : 0;
+    default: return (f & kCGEventFlagMaskControl) && (f & kCGEventFlagMaskAlternate);
+    }
+}
 
 static CGEventRef tb_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *info) {
     (void)proxy; (void)info;
@@ -24,23 +65,51 @@ static CGEventRef tb_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef 
         return event;
     }
     CGEventFlags flags = CGEventGetFlags(event);
-    tb_ctrl = tb_mod_down(flags, kCGEventFlagMaskControl);
-    tb_opt = tb_mod_down(flags, kCGEventFlagMaskAlternate);
-    if (type == kCGEventKeyDown) {
-        CGKeyCode key = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
-        if (key == kVK_Escape) tb_escape = 1;
+    if (type == kCGEventFlagsChanged) tb_fn = (flags & kCGEventFlagMaskSecondaryFn) ? 1 : 0;
+    int combo = tb_combo_now(flags);
+    if (combo && !tb_combo) {
+        tb_combo = 1;
+        if (!tb_active) { tb_active = 1; tb_locked = 0; tb_q_push(1); }
+        else if (tb_locked) { tb_active = 0; tb_locked = 0; tb_q_push(2); }
+    } else if (!combo && tb_combo) {
+        tb_combo = 0;
+        if (tb_active && !tb_locked) { tb_active = 0; tb_q_push(2); }
     }
-    int both = tb_ctrl && tb_opt;
-    if (both && !tb_hold) { tb_hold = 1; tb_hold_edge = 1; }
-    else if (!both && tb_hold) { tb_hold = 0; tb_hold_edge = 2; }
-    return event;
+    if (type != kCGEventKeyDown && type != kCGEventKeyUp) return event;
+    int down = type == kCGEventKeyDown;
+    CGKeyCode key = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+    int eat = 0;
+    int ctrl_cmd = (flags & kCGEventFlagMaskControl) && (flags & kCGEventFlagMaskCommand);
+    if (key == kVK_Space) {
+        if (down && tb_combo && tb_active && !tb_locked) { tb_locked = 1; tb_eat_space = 1; tb_q_push(6); eat = 1; }
+        else if (tb_eat_space) { eat = 1; if (!down) tb_eat_space = 0; }
+    } else if (key == kVK_Escape) {
+        if (down && tb_active) { tb_active = 0; tb_locked = 0; tb_q_push(3); }
+    } else if (key == kVK_ANSI_V && (ctrl_cmd || tb_eat_v)) {
+        if (down && !tb_eat_v) { tb_eat_v = 1; tb_q_push(5); }
+        eat = 1;
+        if (!down) tb_eat_v = 0;
+    } else if (key == kVK_ANSI_C && (ctrl_cmd || tb_eat_c)) {
+        if (down && !tb_eat_c) { tb_eat_c = 1; tb_q_push(7); }
+        eat = 1;
+        if (!down) tb_eat_c = 0;
+    } else if (down && tb_active && !tb_locked && tb_combo) {
+        tb_active = 0;
+        tb_q_push(8);
+    }
+    return eat ? NULL : event;
 }
 
 int32_t ms_hook_start(void) {
     if (tb_tap) return 0;
-    tb_ctrl = tb_opt = tb_hold = tb_escape = tb_hold_edge = 0;
+    tb_active = 0;
+    tb_locked = tb_combo = tb_fn = 0;
+    tb_eat_space = tb_eat_v = tb_eat_c = 0;
+    tb_q_head = tb_q_len = 0;
     CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp);
-    tb_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly, mask, tb_tap_cb, NULL);
+    // An active tap can swallow the hands-free Space; it needs Accessibility. Fall back to listening.
+    tb_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, mask, tb_tap_cb, NULL);
+    if (!tb_tap) tb_tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly, mask, tb_tap_cb, NULL);
     if (!tb_tap) return -1;
     tb_tap_src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tb_tap, 0);
     CFRunLoopAddSource(CFRunLoopGetMain(), tb_tap_src, kCFRunLoopCommonModes);
@@ -62,14 +131,59 @@ int32_t ms_hook_stop(void) {
     return 0;
 }
 
-int32_t ms_hook_poll(void) {
-    if (tb_escape) { tb_escape = 0; return 3; }
-    int edge = tb_hold_edge;
-    tb_hold_edge = 0;
-    if (edge == 1) return 1;
-    if (edge == 2) return 2;
-    if (tb_hold) return 4;
+int32_t ms_hook_config(int32_t preset) {
+    tb_preset = (preset < 0 || preset > 2) ? 0 : preset;
     return 0;
+}
+
+int32_t ms_hook_reset(void) {
+    tb_active = 0;
+    tb_locked = 0;
+    return 0;
+}
+
+int32_t ms_hook_poll(void) {
+    int32_t ev = tb_q_pop();
+    if (ev) return ev;
+    return tb_active ? 4 : 0;
+}
+
+uint64_t ms_exe_path(uint8_t *dst, size_t len) {
+    char buf[4096];
+    uint32_t n = sizeof(buf);
+    if (_NSGetExecutablePath(buf, &n) != 0) return 0;
+    char real[PATH_MAX];
+    const char *p = realpath(buf, real) ? real : buf;
+    size_t k = strlen(p);
+    if (k > len) k = len;
+    memcpy(dst, p, k);
+    return k;
+}
+
+static NSString *tb_agent_path(void) {
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/dev.mochi.app.plist"];
+}
+
+// Start at login with a per-user LaunchAgent.
+int32_t ms_autostart(int32_t on, const uint8_t *path, size_t n) {
+    @autoreleasepool {
+        NSString *plist = tb_agent_path();
+        if (!on) {
+            [[NSFileManager defaultManager] removeItemAtPath:plist error:nil];
+            return 0;
+        }
+        NSString *exe = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
+        if (!exe) return -1;
+        NSDictionary *d = @{ @"Label": @"dev.mochi.app", @"ProgramArguments": @[exe], @"RunAtLoad": @YES };
+        [[NSFileManager defaultManager] createDirectoryAtPath:[plist stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+        return [d writeToFile:plist atomically:YES] ? 0 : -1;
+    }
+}
+
+int32_t ms_autostart_on(void) {
+    @autoreleasepool {
+        return [[NSFileManager defaultManager] fileExistsAtPath:tb_agent_path()] ? 1 : 0;
+    }
 }
 
 int32_t ms_clipboard_set(const uint8_t *s, size_t n) {
