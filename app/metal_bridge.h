@@ -24,5 +24,6 @@ void     tb_release(uint64_t handle);
 int32_t  tb_mic_start(void);                     // default input, 16 kHz mono float32; Ctrl-C stops it
 uint64_t tb_mic_read(uint8_t *dst, size_t len); // bytes read (0: none for 2 s; UINT64_MAX: stopped)
 int32_t  tb_mic_stop(void);
+int32_t  tb_mic_denied(void);                    // 1 when the OS refused microphone access at the last start
 uint64_t tb_term_cols(void);                   // columns of the terminal on stderr (80 if unknown)
 uint64_t tb_mic_name(uint8_t *dst, size_t len); // the input device, its rate and channels, after tb_mic_start
