@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mochi · Private dictation for Windows and Mac</title>
+<meta name="description" content="Hold a key, talk, let go. Mochi turns your speech into clean text in any app, on your own computer. Free, open source, no account, no cloud.">
+<meta property="og:title" content="Mochi · Talk. Mochi types.">
+<meta property="og:description" content="Private dictation for Windows and Mac. Speech becomes text on your computer: no account, no cloud, no subscription.">
+<meta property="og:image" content="https://hatif03.github.io/mochi/img/og.png">
+<meta property="og:url" content="https://hatif03.github.io/mochi/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#" aria-label="Mochi home">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><use href="#mochi-dark"/></svg>
+    <span>Mochi</span>
+  </a>
+  <nav>
+    <a href="#how">How it works</a>
+    <a href="#numbers">Benchmarks</a>
+    <a href="#privacy">Privacy</a>
+    <a href="https://github.com/hatif03/mochi">GitHub</a>
+    <a class="pill small" href="#download">Download</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="hero">
+  <div class="hero-copy">
+    <p class="chip">Free · open source · runs offline</p>
+    <h1>Talk.<br><em>Mochi types.</em></h1>
+    <p class="lead">Hold a key, say what you mean, let go. Clean text lands wherever your cursor is: email, chat, docs, code. Your voice is turned into text on your own computer. No account, no cloud, no subscription.</p>
+    <div class="actions">
+      <a class="pill big" id="primary" href="#download">Download Mochi</a>
+      <a class="link" href="#download" id="other">Windows and Mac downloads</a>
+    </div>
+    <p class="fine" id="req">Windows 10 and 11 (64-bit) · Apple Silicon Macs · about 40 MB per language, downloaded once during setup</p>
+  </div>
+  <div class="stage" aria-hidden="true">
+    <svg class="mascot" viewBox="0 0 100 100"><use href="#mochi-light"/></svg>
+    <div class="bar">
+      <svg viewBox="0 0 100 100"><use href="#mochi-light"/></svg>
+      <span class="levels"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+    <p class="stage-title">Hi, I'm Mochi.</p>
+    <p class="stage-body">I turn your voice into text, right here on your computer.</p>
+    <p class="dots"><b></b><i></i><i></i><i></i><i></i><i></i><i></i></p>
+  </div>
+</section>
+
+<section id="how" class="band">
+  <h2>Three moves. Any app.</h2>
+  <ol class="steps">
+    <li><span class="key">Ctrl</span><span class="plus">+</span><span class="key">Win</span><h3>Hold the key</h3><p>On a Mac, Control + Option. Prefer one key? Pick Right Ctrl, Caps Lock, fn or Right Command.</p></li>
+    <li><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><h3>Talk</h3><p>Say it the way you would say it. "Um" and "uh" go; "period", "comma" and "question mark" become punctuation.</p></li>
+    <li><span class="key wide">let go</span><h3>Text appears</h3><p>Mochi pastes into the app you were in, then puts your clipboard back the way it was.</p></li>
+  </ol>
+</section>
+
+<section class="features">
+  <article><h3>Private by design</h3><p>Audio never leaves your computer. The only network traffic is the one-time model download from Hugging Face.</p></article>
+  <article><h3>38 language packs</h3><p>More than 100 language and script codes, from English and Hindi to Japanese kana. Download only the ones you speak.</p></article>
+  <article><h3>Keeps the model warm</h3><p>The speech engine stays loaded between dictations, so each clip costs only the transcription, not a restart.</p></article>
+  <article><h3>Your words, spelled right</h3><p>A dictionary for names and jargon, plus "when I say this, write that" replacements.</p></article>
+  <article><h3>Hands-free when you want it</h3><p>Add Space to the talk key and keep talking without holding anything. Press the key again to finish.</p></article>
+  <article><h3>Knows what it saved you</h3><p>Words dictated, time saved against typing, your speaking speed, and how long each dictation took.</p></article>
+</section>
+
+<section class="setup">
+  <div class="setup-copy">
+    <h2>Set up in about a minute.</h2>
+    <p>The first run walks you through it: choose your languages, watch them download with real progress, check your microphone, learn the keys, and dictate your first sentence before you leave setup.</p>
+    <ul class="ticks">
+      <li>Every pack shows its size before you download it</li>
+      <li>Downloads come in 4 MB pieces, with speed and time left</li>
+      <li>Try it right there: the words appear inside setup</li>
+    </ul>
+  </div>
+  <div class="shots">
+    <figure><img src="img/onboarding-languages.webp" width="1200" height="798" alt="Mochi setup: picking languages, each with its download size" loading="lazy"></figure>
+    <figure><img src="img/onboarding-download.webp" width="1200" height="798" alt="Mochi setup: 23 MB of 40 MB downloaded at 5.5 MB/s, about 4 seconds left" loading="lazy"></figure>
+  </div>
+</section>
+
+<section id="numbers" class="band">
+  <h2>Measured, with the machine named.</h2>
+  <p class="sub">Time to turn a 4 to 7 second clip into text with the engine already loaded. One mid-range laptop, CPU only: HP Laptop 14s, Intel Core i5-1235U (10 cores, 12 threads), 16 GB RAM, Windows 11. Two runs of <code>scripts/bench.py</code> two minutes apart. Every clip matched the reference transcript.</p>
+  <div class="table">
+    <table>
+      <thead><tr><th>Language</th><th>Clip</th><th>Transcribed in</th><th>Share of clip length</th></tr></thead>
+      <tbody>
+        <tr><td>English</td><td>5.4 s</td><td>0.98 to 1.11 s</td><td>18 to 21%</td></tr>
+        <tr><td>Russian</td><td>5.6 s</td><td>1.03 to 1.08 s</td><td>18 to 19%</td></tr>
+        <tr><td>Hindi</td><td>7.0 s</td><td>1.42 to 1.44 s</td><td>20 to 21%</td></tr>
+        <tr><td>Urdu</td><td>4.1 s</td><td>1.28 to 1.44 s</td><td>31 to 35%</td></tr>
+        <tr><td>Chinese (Simplified)</td><td>4.4 s</td><td>1.51 to 1.81 s</td><td>35 to 41%</td></tr>
+        <tr><td>Japanese</td><td>5.6 s</td><td>1.75 to 1.88 s</td><td>31 to 34%</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="facts">
+    <p><b>292 to 359 MB</b><span>memory for the speech engine with one language loaded</span></p>
+    <p><b>6.6 MB</b><span>for the app and the engine on disk</span></p>
+    <p><b>36 to 48 MB</b><span>per language pack, plus 7 MB of shared helpers</span></p>
+  </div>
+  <p class="fine">These times are the engine alone, not yet the full release-to-paste time you feel. Graphics cards on Windows are not used yet; on Macs the engine uses Metal. Apple Silicon and Windows numbers from GitHub's test machines are in the <a href="https://github.com/hatif03/mochi/blob/main/docs/METRICS.md">metrics ledger</a>, kept apart from real machines. Run <code>python scripts/bench.py</code> to measure yours.</p>
+</section>
+
+<section class="saved">
+  <div>
+    <h2>What talking instead of typing buys you.</h2>
+    <p>Mochi counts it for you from your own dictations. Here is the same math with your numbers. Typing speed defaults to the 52 words a minute measured across 168,000 people (Dhakal et al., CHI 2018).</p>
+  </div>
+  <form class="calc" onsubmit="return false">
+    <label>Words you write a day <input id="c-words" type="number" min="0" step="100" value="1500"></label>
+    <label>Your typing speed (words/min) <input id="c-type" type="number" min="10" step="1" value="52"></label>
+    <label>Your speaking speed (words/min; 130 is a relaxed pace, Mochi measures yours) <input id="c-talk" type="number" min="40" step="5" value="130"></label>
+    <output id="c-out" for="c-words c-type c-talk"><b>about 17 minutes a day</b><span>about 1.4 hours a work week</span></output>
+  </form>
+  <p class="fine">Cost: Mochi is free. For comparison, Wispr Flow lists Pro at $12 a month billed yearly, and its free plan allows 2,000 words a week on Mac and Windows (<a href="https://wisprflow.ai/pricing">pricing</a>, <a href="https://docs.wisprflow.ai/articles/9559327591-flow-plans-and-what-s-included">plans</a>, checked January 2027). Mochi has no word limit.</p>
+</section>
+
+<section id="privacy" class="band privacy">
+  <h2>What leaves your computer</h2>
+  <ul>
+    <li><b>During setup:</b> the language packs you pick, downloaded from Hugging Face (TelegramMessenger/TinyASR). Nothing is uploaded.</li>
+    <li><b>While you dictate:</b> nothing. The microphone is on only while Mochi is listening. Each clip is saved to Mochi's folder for the engine and deleted once it is transcribed.</li>
+    <li><b>Ever:</b> no account, no analytics, no telemetry. History, dictionary and settings are plain files in Mochi's folder; turn history off or clear it in Settings.</li>
+  </ul>
+</section>
+
+<section class="keys">
+  <h2>The keys</h2>
+  <div class="cols">
+    <table>
+      <caption>Windows</caption>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>Win</kbd></td><td>hold to dictate, let go to paste</td></tr>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>Win</kbd> + <kbd>Space</kbd></td><td>hands-free; the talk key again stops</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>cancel while listening</td></tr>
+      <tr><td><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td><td>paste the last dictation again</td></tr>
+      <tr><td><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd></td><td>copy the last dictation</td></tr>
+    </table>
+    <table>
+      <caption>Mac</caption>
+      <tr><td><kbd>Control</kbd> + <kbd>Option</kbd></td><td>hold to dictate, let go to paste</td></tr>
+      <tr><td><kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Space</kbd></td><td>hands-free; the talk key again stops</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>cancel while listening</td></tr>
+      <tr><td><kbd>Control</kbd> + <kbd>Command</kbd> + <kbd>V</kbd></td><td>paste the last dictation again</td></tr>
+      <tr><td><kbd>Control</kbd> + <kbd>Command</kbd> + <kbd>C</kbd></td><td>copy the last dictation</td></tr>
+    </table>
+  </div>
+  <p class="fine">One-key options: Right Ctrl or Caps Lock on Windows, fn or Right Command on a Mac.</p>
+</section>
+
+<section id="download" class="download">
+  <h2>Download Mochi</h2>
+  <div class="cards">
+    <article id="dl-win">
+      <h3>Windows</h3>
+      <p>Windows 10 or 11, 64-bit, with a processor from roughly 2015 or newer (AVX2).</p>
+      <a class="pill" href="https://github.com/hatif03/mochi/releases/latest/download/Mochi-Setup-x64.exe">Installer (.exe)</a>
+      <a class="link" href="https://github.com/hatif03/mochi/releases/latest/download/mochi-windows-x64.zip">Portable zip</a>
+      <details><summary>First launch</summary><p>The installer is not code-signed yet, so Windows SmartScreen may warn you. Choose <b>More info</b>, then <b>Run anyway</b>. It installs for your user only, no admin rights, and uninstalls from Settings → Apps.</p></details>
+    </article>
+    <article id="dl-mac">
+      <h3>Mac</h3>
+      <p>Apple Silicon (M1 or newer), macOS 15 or later.</p>
+      <a class="pill" href="https://github.com/hatif03/mochi/releases/latest/download/Mochi-macos-arm64.dmg">Disk image (.dmg)</a>
+      <details><summary>First launch</summary><p>Drag Mochi to Applications. It is not notarized yet: open it once, then go to System Settings → Privacy &amp; Security and choose <b>Open Anyway</b>. Mochi asks for the microphone, and for Accessibility so it can paste. The Mac build is built and smoke-tested on GitHub's Mac runners; reports from real Macs are welcome.</p></details>
+    </article>
+    <article id="dl-src">
+      <h3>Linux and source</h3>
+      <p>The Linux app is not ready yet: it needs a keyboard hook, microphone and paste for Linux. The engine builds there.</p>
+      <a class="pill ghost" href="https://github.com/hatif03/mochi">Source on GitHub</a>
+      <a class="link" href="https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a>
+    </article>
+  </div>
+</section>
+
+<section class="faq band">
+  <h2>Questions</h2>
+  <details><summary>Does it really work offline?</summary><p>Yes. After setup downloads your languages, Mochi needs no connection. Unplug the network and dictate.</p></details>
+  <details><summary>Which apps does it type into?</summary><p>Any app with a text box that accepts paste: browsers, mail, chat, documents and code editors.</p></details>
+  <details><summary>Can it switch languages by itself?</summary><p>Mochi dictates in one language at a time, the default you choose. Switching is one click on the Languages page, and the engine reloads in under a second.</p></details>
+  <details><summary>Is it faster than Wispr Flow?</summary><p>We have not measured that side by side, so we do not claim it. The numbers above are ours, on named hardware, with the script to check them.</p></details>
+  <details><summary>What is it built with?</summary><p>The app and the speech engine are written in <a href="https://github.com/anomalyco/blood">Blood</a>. The models are TinyASR's, from Telegram's open release. MIT licensed.</p></details>
+</section>
+
+</main>
+
+<footer>
+  <a class="brand" href="#"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#mochi-dark"/></svg><span>Mochi</span></a>
+  <p>Free and open source under the MIT license. Built with Blood and TinyASR. This page has no trackers.</p>
+  <p><a href="https://github.com/hatif03/mochi">GitHub</a> · <a href="https://github.com/hatif03/mochi/blob/main/docs/METRICS.md">Metrics</a> · <a href="https://github.com/hatif03/mochi/issues">Report a problem</a></p>
+</footer>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="mochi-dark">
+      <path d="M56 36C56 24 66 14 80 12C83 11.5 85 13 84 16C80 28 72 38 60 40C58 40 56 39 56 36Z" fill="#5C1520"/>
+      <path d="M50 30C71 30 88 46 88 66C88 80 76 86 62 86L38 86C24 86 12 80 12 66C12 46 29 30 50 30Z" fill="#7A1F2B"/>
+      <g class="eyes" fill="#FBF7F0"><rect x="38.6" y="50.4" width="4.8" height="13.2" rx="2.4"/><rect x="56.6" y="50.4" width="4.8" height="13.2" rx="2.4"/></g>
+    </g>
+    <g id="mochi-light">
+      <path d="M56 36C56 24 66 14 80 12C83 11.5 85 13 84 16C80 28 72 38 60 40C58 40 56 39 56 36Z" fill="#C9475A"/>
+      <path d="M50 30C71 30 88 46 88 66C88 80 76 86 62 86L38 86C24 86 12 80 12 66C12 46 29 30 50 30Z" fill="#FBF7F0"/>
+      <g class="eyes" fill="#1C1417"><rect x="38.6" y="50.4" width="4.8" height="13.2" rx="2.4"/><rect x="56.6" y="50.4" width="4.8" height="13.2" rx="2.4"/></g>
+    </g>
+  </defs>
+</svg>
+
+<script>
+// Point the main button at this computer's download. Nothing is sent anywhere.
+(function () {
+  var ua = navigator.userAgent, b = document.getElementById("primary");
+  var rel = "https://github.com/hatif03/mochi/releases/latest/download/";
+  if (/Windows/.test(ua)) { b.href = rel + "Mochi-Setup-x64.exe"; b.textContent = "Download for Windows"; document.getElementById("dl-win").classList.add("here"); }
+  else if (/Macintosh|Mac OS X/.test(ua)) { b.href = rel + "Mochi-macos-arm64.dmg"; b.textContent = "Download for Mac"; document.getElementById("dl-mac").classList.add("here"); }
+  // Same formula as the app: typing time minus speaking time (the app also subtracts waiting).
+  var ids = ["c-words", "c-type", "c-talk"], out = document.getElementById("c-out");
+  function calc() {
+    var w = +document.getElementById("c-words").value || 0, t = +document.getElementById("c-type").value || 52, s = +document.getElementById("c-talk").value || 130;
+    var mins = Math.max(0, w / t - w / s), week = mins * 5 / 60;
+    out.innerHTML = "<b>about " + Math.round(mins) + " minutes a day</b><span>about " + week.toFixed(1) + " hours a work week</span>";
+  }
+  ids.forEach(function (id) { document.getElementById(id).addEventListener("input", calc); });
+  calc();
+})();
+</script>
+</body>
+</html>

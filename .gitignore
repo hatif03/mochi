@@ -31,3 +31,5 @@ models/dictate.wav
 models/rewrite.txt
 models/mochi-dict.json
 
+.playwright-mcp/
+demo/

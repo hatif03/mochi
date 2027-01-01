@@ -337,7 +337,19 @@ priv fn cancel_listening(mut s: AppState, say: bool) needs { HostIo } {
     if say { flash(mut s, BarPhase.Error, "Cancelled") } else { s.bar = BarPhase.Hidden }
 }
 
+/// Once no clip is waiting for the engine, delete the recordings, so audio never piles up on disk.
+priv fn clear_clips(s: AppState) needs { std.sys.Fs } {
+    if s.eng.queue.contains("T") { return }
+    for i in 0u64..4 {
+        let p = std.path.join(s.models, "dictate-$i.wav")
+        if std.sys.Fs.exists(p) ?? false {
+            std.sys.Fs.remove(p) catch { std.sys.IoError { .. } => () }
+        }
+    }
+}
+
 priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    clear_clips(s)
     if !r.ok {
         flash(mut s, BarPhase.Error, if r.error.len() > 0 { r.error.clone() } else { "Transcription failed" })
         return
@@ -1423,6 +1435,7 @@ priv fn app_run(dir: str, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys
     hook_start() catch { HostError { .. } => () }
     defer hook_stop()
     let s = app_from_disk(dir)
+    clear_clips(s)
     hook_config(s.setup.preset)
     if !s.onboarding { ensure_engine(mut s, mut k) }
     let r = ui.app.Runner.open<Win, Msg>()
