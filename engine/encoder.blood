@@ -39,14 +39,14 @@ pub fn Linear.rows(l: Linear, x: [f32], rows: u64) -> Vec<f32> needs { std.tasks
     let parts = std.tasks.par_map(blocks, |b| {
         let r0 = b * 16
         let r1 = if r0 + 16 < rows { r0 + 16 } else { rows }
-        let out: Vec<f32> = Vec.with_capacity((r1 - r0) * l.n_out)
-        for r in r0..r1 {
-            let xb = r * l.n_in
-            for o in 0u64..l.n_out {
-                let a: f32 = if l.b.len() > 0 { l.b[o] } else { 0.0 }
-                let wb = o * l.n_in
-                for i in 0u64..l.n_in { a += l.w[wb + i] * x[xb + i] }
-                out.push(a)
+        // Output-major: one weight row stays in L1 while the block's rows stream past it.
+        let out: Vec<f32> = Vec.filled((r1 - r0) * l.n_out, 0.0)
+        let has_b = l.b.len() > 0
+        for o in 0u64..l.n_out {
+            let bias: f32 = if has_b { l.b[o] } else { 0.0 }
+            let wb = o * l.n_in
+            for r in r0..r1 {
+                out[(r - r0) * l.n_out + o] = bias + dot8(l.w, wb, x, r * l.n_in, l.n_in)
             }
         }
         out

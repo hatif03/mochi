@@ -19,9 +19,7 @@ pub fn Linear.apply(l: Linear, x: [f32]) -> Vec<f32> {
     let y: Vec<f32> = Vec.with_capacity(l.n_out)
     for o in 0u64..l.n_out {
         let a: f32 = if l.b.len() > 0 { l.b[o] } else { 0.0 }
-        let base = o * l.n_in
-        for i in 0u64..l.n_in { a += l.w[base + i] * x[i] }
-        y.push(a)
+        y.push(a + dot8(l.w, o * l.n_in, x, 0, l.n_in))
     }
     y
 }
@@ -329,10 +327,7 @@ pub fn Rnnt.logits(r: Rnnt, ep: [f32], dp: [f32]) -> Vec<f32> {
     let jd = h.len()
     let z: Vec<f32> = Vec.with_capacity(r.ids.len())
     for id in r.ids {
-        let a: f32 = r.out.b[id]
-        let base = id * jd
-        for j in 0u64..jd { a += r.out.w[base + j] * h[j] }
-        z.push(a)
+        z.push(r.out.b[id] + dot8(r.out.w, id * jd, h, 0, jd))
     }
     z
 }
