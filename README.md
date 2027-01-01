@@ -146,6 +146,7 @@ Our demos use a custom server, [IFM](https://docs.ifm.ai/): Server `https://api.
 - **AI formatting, if you turn it on:** `mochi polish` sends the text to your server through the system's `curl` (part of Windows 10 and later, and of macOS). The request, key included, reaches curl on its standard input, never its command line.
 - **While you dictate:** the microphone is on only while Mochi is listening. While you talk, each new half second is written to Mochi's folder for the engine and deleted once it has read it; the whole clip goes the same way after you let go. A clip left behind by a crash is deleted at the next start.
 - **Pasting:** the text Mochi puts on the clipboard to paste is marked so Windows clipboard history, cloud clipboard sync and Mac clipboard managers skip it, and your clipboard is put back afterwards.
+- **The website, not the app,** counts visits with Vercel Web Analytics: no cookies, and it can't follow a visitor from one day or site to the next. It keeps totals only (pages, referring sites, countries and cities, browsers, devices).
 - **Ever:** no account, no analytics, no telemetry. History, dictionary and settings are plain JSON files in Mochi's `models` folder (Settings → Privacy and data → Show in Explorer). Keep history off, for 1, 7 or 30 days, or forever; search it and delete single entries or all of it. If a file can't be read (say, after editing it by hand), Mochi keeps a copy named `*.unreadable` instead of overwriting it. Uninstalling removes the folder.
 
 ## Commands
