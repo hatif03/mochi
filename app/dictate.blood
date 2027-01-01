@@ -58,7 +58,7 @@ pub fn para_text(dir: str, text: str, lang: str) -> str needs { HostIo, std.sys.
 }
 
 pub fn finish_text(dir: str, raw: str, lang: str, literal: bool) -> RewriteOut needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
-    let doc = load_dict(dir)?
+    let doc = load_dict(dir)
     let rewritten = rewrite_text(raw, doc, literal)
     if literal { return rewritten }
     let text = para_text(dir, rewritten.text, lang)?

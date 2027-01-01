@@ -151,17 +151,23 @@ static void tb_mic_sigint(int sig) { (void)sig; tb_mic_stopped = 1; }
 
 static NSString *tb_mic_desc = nil;
 
+// Set when macOS refused the microphone, so the app can open Privacy & Security instead of Sound.
+static int tb_mic_was_denied = 0;
+int32_t tb_mic_denied(void) { return tb_mic_was_denied; }
+
 int32_t tb_mic_start(void) {
     @autoreleasepool {
+        tb_mic_was_denied = 0;
         AVAuthorizationStatus st = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
         if (st == AVAuthorizationStatusNotDetermined) {
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
             __block BOOL ok = NO;
             [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL g) { ok = g; dispatch_semaphore_signal(sem); }];
             dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-            if (!ok) return tb_fail("microphone access was not allowed");
+            if (!ok) { tb_mic_was_denied = 1; return tb_fail("Microphone access was not allowed"); }
         } else if (st != AVAuthorizationStatusAuthorized) {
-            return tb_fail("microphone access is off for this terminal: allow it in System Settings > Privacy & Security > Microphone");
+            tb_mic_was_denied = 1;
+            return tb_fail("Microphone access is off: allow it in System Settings > Privacy & Security > Microphone");
         }
         tb_mic_engine = [[AVAudioEngine alloc] init];
         AVAudioInputNode *in = tb_mic_engine.inputNode;

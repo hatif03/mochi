@@ -47,7 +47,7 @@ The first run is the setup. Pick your languages (each shows its size), watch the
 - **Writing without typing.** Email, chat, documents, code comments. Hold the key, say it, let go; Mochi pastes into the app you were in and puts your clipboard back.
 - **Privacy.** Audio never leaves the computer. The only network traffic is the one-time language download from Hugging Face.
 - **Many languages.** 38 TinyASR packs covering more than 100 language and script codes. Download only the ones you speak.
-- **Clean text.** Fillers go ("um", "uh"), spoken punctuation becomes punctuation ("period", "comma", "question mark"), plus lists, Backtrack, your dictionary and "say this, write that" replacements.
+- **Clean text.** Fillers go ("um", "uh"), spoken punctuation becomes punctuation ("period", "comma", "question mark"), plus lists, "scratch that" to drop what you just said, your dictionary and "say this, write that" replacements.
 - **Knowing what it saved you.** The home window counts words, time saved against typing, your speaking speed, and how long each dictation took from release to paste.
 
 <p align="center">
@@ -96,8 +96,9 @@ On disk: the app and the engine take 6.6 MB, each language pack 36 to 48 MB, sha
 ## Privacy
 
 - **During setup:** the language packs you pick download from Hugging Face. Nothing is uploaded.
-- **While you dictate:** the microphone is on only while Mochi is listening. Each clip is written to Mochi's folder for the engine and deleted once it is transcribed.
-- **Ever:** no account, no analytics, no telemetry. History, dictionary and settings are plain JSON files in Mochi's `models` folder. Turn history off or clear it in Settings; uninstalling removes the folder.
+- **While you dictate:** the microphone is on only while Mochi is listening. Each clip is written to Mochi's folder for the engine and deleted once it is transcribed; a clip left behind by a crash is deleted at the next start.
+- **Pasting:** the text Mochi puts on the clipboard to paste is marked so Windows clipboard history, cloud clipboard sync and Mac clipboard managers skip it, and your clipboard is put back afterwards.
+- **Ever:** no account, no analytics, no telemetry. History, dictionary and settings are plain JSON files in Mochi's `models` folder (Settings → Privacy and data → Show in Explorer). Keep history off, for 1, 7 or 30 days, or forever; search it and delete single entries or all of it. If a file can't be read (say, after editing it by hand), Mochi keeps a copy named `*.unreadable` instead of overwriting it. Uninstalling removes the folder.
 
 ## Commands
 

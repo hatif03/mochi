@@ -33,6 +33,6 @@ The Mac build is built and smoke-tested on GitHub's Mac runners; it has not been
 
 - **Languages:** add packs from the Languages page; one language is the default at a time.
 - **Dictionary:** words to keep spelled your way, and "when I say this, write that" replacements.
-- **Settings:** talk key preset, "paste exactly what I said" (skips the cleanup), history on or off, start at sign-in.
+- **Settings:** talk key preset, "paste exactly what I said" (skips the cleanup), how long to keep history (off, 1, 7 or 30 days, forever), start at sign-in.
 
 Audio stays on the computer. The only downloads are the packs you pick, from Hugging Face `TelegramMessenger/TinyASR`.

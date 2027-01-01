@@ -1,6 +1,7 @@
 // Windows talk keys, hands-free, paste-last hotkeys, clipboard paste, start at sign-in.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -260,7 +261,22 @@ static int tb_utf8_to_wide(const uint8_t *s, size_t n, wchar_t **out, size_t *ou
     return 0;
 }
 
-int32_t ms_clipboard_set(const uint8_t *s, size_t n) {
+// One DWORD in a registered clipboard format, for the history and cloud markers below.
+static void tb_clip_dword(const wchar_t *name, DWORD v) {
+    UINT f = RegisterClipboardFormatW(name);
+    if (!f) return;
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+    if (!h) return;
+    *(DWORD *)GlobalLock(h) = v;
+    GlobalUnlock(h);
+    if (!SetClipboardData(f, h)) GlobalFree(h);
+}
+
+// Text on the clipboard. `transient` marks it so Windows keeps it out of clipboard history (Win+V),
+// the cloud clipboard and clipboard monitors: a dictation sits there only for the paste, and the
+// old clipboard comes back right after.
+// https://learn.microsoft.com/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats
+int32_t ms_clipboard_set(const uint8_t *s, size_t n, int32_t transient) {
     wchar_t *w = NULL;
     size_t wn = 0;
     if (tb_utf8_to_wide(s, n, &w, &wn) != 0) return -1;
@@ -270,10 +286,33 @@ int32_t ms_clipboard_set(const uint8_t *s, size_t n) {
     if (!h) { CloseClipboard(); free(w); return -1; }
     memcpy(GlobalLock(h), w, (wn + 1) * sizeof(wchar_t));
     GlobalUnlock(h);
-    SetClipboardData(CF_UNICODETEXT, h);
-    CloseClipboard();
     free(w);
+    if (!SetClipboardData(CF_UNICODETEXT, h)) { GlobalFree(h); CloseClipboard(); return -1; }
+    if (transient) {
+        tb_clip_dword(L"ExcludeClipboardContentFromMonitorProcessing", 0);
+        tb_clip_dword(L"CanIncludeInClipboardHistory", 0);
+        tb_clip_dword(L"CanUploadToCloudClipboard", 0);
+    }
+    CloseClipboard();
     return 0;
+}
+
+// Shows a folder in Explorer. Only a directory: nothing here can start a program.
+int32_t ms_open_folder(const uint8_t *s, size_t n) {
+    wchar_t *w = NULL;
+    size_t wn = 0;
+    if (tb_utf8_to_wide(s, n, &w, &wn) != 0) return -1;
+    DWORD a = GetFileAttributesW(w);
+    int ok = a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    if (ok) ok = (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+    free(w);
+    return ok ? 0 : -1;
+}
+
+// Opens a fixed Settings page: 0 microphone privacy, 1 sound input.
+int32_t ms_open_settings(int32_t which) {
+    const wchar_t *uri = which == 0 ? L"ms-settings:privacy-microphone" : L"ms-settings:sound";
+    return (INT_PTR)ShellExecuteW(NULL, L"open", uri, NULL, NULL, SW_SHOWNORMAL) > 32 ? 0 : -1;
 }
 
 uint64_t ms_clipboard_get(uint8_t *dst, size_t len) {

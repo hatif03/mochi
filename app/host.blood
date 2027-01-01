@@ -10,7 +10,7 @@ pub shareable extern service HostIo {
     priv fn ms_hook_start() -> i32 = "ms_hook_start";
     priv fn ms_hook_stop() -> i32 = "ms_hook_stop";
     priv fn ms_hook_poll() -> i32 = "ms_hook_poll";
-    priv fn ms_clipboard_set(src: [u8]) -> i32 = "ms_clipboard_set";
+    priv fn ms_clipboard_set(src: [u8], transient: i32) -> i32 = "ms_clipboard_set";
     priv fn ms_clipboard_get(mut dst: [u8]) -> u64 = "ms_clipboard_get";
     priv fn ms_paste() -> i32 = "ms_paste";
     priv fn ms_foreground_app(mut dst: [u8]) -> u64 = "ms_foreground_app";
@@ -20,6 +20,9 @@ pub shareable extern service HostIo {
     priv fn ms_exe_path(mut dst: [u8]) -> u64 = "ms_exe_path";
     priv fn ms_autostart(on: i32, path: [u8]) -> i32 = "ms_autostart";
     priv fn ms_autostart_on() -> i32 = "ms_autostart_on";
+    priv fn ms_open_folder(path: [u8]) -> i32 = "ms_open_folder";
+    priv fn ms_open_settings(which: i32) -> i32 = "ms_open_settings";
+    priv fn tb_mic_denied() -> i32 = "tb_mic_denied";
 }
 
 pub struct HostError { pub message: str }
@@ -35,6 +38,9 @@ pub fn mic_start() -> () needs { HostIo } fails { HostError } {
 }
 
 pub fn mic_stop() needs { HostIo } { let _ = HostIo.tb_mic_stop() }
+
+/// The last `mic_start` failed because the OS refused access, not for want of a device.
+pub fn mic_denied() -> bool needs { HostIo } { HostIo.tb_mic_denied() == 1 }
 
 pub fn mic_name() -> str needs { HostIo } {
     let raw: Vec<u8> = Vec.filled(256, 0u8)
@@ -92,10 +98,29 @@ pub fn hook_stop() needs { HostIo } { let _ = HostIo.ms_hook_stop() }
 
 pub fn hook_poll() -> i32 needs { HostIo } { HostIo.ms_hook_poll() }
 
+/// A copy the user asked for: an ordinary clipboard entry.
 pub fn clipboard_set(text: str) -> () needs { HostIo } fails { HostError } {
-    if HostIo.ms_clipboard_set(std.bytes.of_str(text).view_of()) != 0 {
+    if HostIo.ms_clipboard_set(std.bytes.of_str(text).view_of(), 0i32) != 0 {
         fail HostError { message: "cannot write the clipboard" }
     }
+}
+
+/// Text that is on the clipboard only for a paste. Windows keeps it out of clipboard history and the
+/// cloud clipboard; on a Mac, clipboard managers skip it.
+pub fn clipboard_set_transient(text: str) -> () needs { HostIo } fails { HostError } {
+    if HostIo.ms_clipboard_set(std.bytes.of_str(text).view_of(), 1i32) != 0 {
+        fail HostError { message: "cannot write the clipboard" }
+    }
+}
+
+/// Shows a folder in Explorer or Finder.
+pub fn open_folder(path: str) -> () needs { HostIo } fails { HostError } {
+    if HostIo.ms_open_folder(std.bytes.of_str(path).view_of()) != 0 { fail HostError { message: "cannot open $path" } }
+}
+
+/// Opens the OS microphone privacy page (`privacy` true) or its sound input page.
+pub fn open_mic_settings(privacy: bool) -> () needs { HostIo } fails { HostError } {
+    if HostIo.ms_open_settings(if privacy { 0i32 } else { 1i32 }) != 0 { fail HostError { message: "cannot open Settings" } }
 }
 
 pub fn clipboard_get() -> str needs { HostIo } {
@@ -134,7 +159,7 @@ pub struct PasteJob {
 pub fn paste_start(text: str) -> PasteJob needs { HostIo } fails { HostError } {
     let old = clipboard_get()
     let app = foreground_app()
-    clipboard_set(text)?
+    clipboard_set_transient(text)?
     paste_clipboard()?
     PasteJob { old, text: text.clone(), due_ns: std.perf.now_ns() + restore_delay_ms(app) * 1000000, app }
 }
@@ -144,7 +169,7 @@ pub fn paste_finish(job: PasteJob) -> bool needs { HostIo } {
     if job.due_ns == 0 { return true }
     if std.perf.now_ns() < job.due_ns { return false }
     if clipboard_get() == job.text {
-        clipboard_set(job.old) catch { HostError { .. } => { return true } }
+        clipboard_set_transient(job.old) catch { HostError { .. } => { return true } }
     }
     true
 }
@@ -152,13 +177,13 @@ pub fn paste_finish(job: PasteJob) -> bool needs { HostIo } {
 pub fn paste_text(text: str) -> () needs { HostIo, std.sys.Clock } fails { HostError } {
     let old = clipboard_get()
     let app = foreground_app()
-    clipboard_set(text)?
+    clipboard_set_transient(text)?
     paste_clipboard()?
     let wait = restore_delay_ms(app)
     if wait > 500 { wait = 500 }
     std.time.sleep(std.time.millis(wait.to_i64()))
     if clipboard_get() == text {
-        clipboard_set(old) catch { HostError { message: _ } => { let _ = old } }
+        clipboard_set_transient(old) catch { HostError { message: _ } => { let _ = old } }
     }
 }
 

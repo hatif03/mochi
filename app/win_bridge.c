@@ -181,6 +181,18 @@ static int tb_format_info(WAVEFORMATEX *fmt, int *is_float, int *bits) {
     return -1;
 }
 
+// Set when Windows refused the microphone (Settings > Privacy & security > Microphone), so the app
+// can offer that page instead of a sound-device fix.
+static volatile LONG tb_mic_was_denied = 0;
+int32_t tb_mic_denied(void) { return tb_mic_was_denied ? 1 : 0; }
+
+static int tb_mic_refused(HRESULT hr) {
+    if (hr != E_ACCESSDENIED) return 0;
+    InterlockedExchange(&tb_mic_was_denied, 1);
+    tb_set_err("Windows is blocking microphone access for desktop apps");
+    return 1;
+}
+
 static DWORD WINAPI tb_mic_thread_main(LPVOID unused) {
     (void)unused;
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
@@ -193,9 +205,9 @@ static DWORD WINAPI tb_mic_thread_main(LPVOID unused) {
     hr = CoCreateInstance(&tb_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &tb_IID_IMMDeviceEnumerator, (void **)&enumer);
     if (FAILED(hr)) { tb_set_err("cannot open the Windows audio enumerator"); goto done; }
     hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumer, eCapture, eConsole, &dev);
-    if (FAILED(hr)) { tb_set_err("no default microphone"); goto done; }
+    if (FAILED(hr)) { tb_set_err("No microphone found"); goto done; }
     hr = IMMDevice_Activate(dev, &tb_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&client);
-    if (FAILED(hr)) { tb_set_err("cannot activate the microphone"); goto done; }
+    if (FAILED(hr)) { if (!tb_mic_refused(hr)) tb_set_err("cannot activate the microphone"); goto done; }
     hr = IAudioClient_GetMixFormat(client, &fmt);
     if (FAILED(hr) || !fmt) { tb_set_err("cannot read the microphone format"); goto done; }
     if (tb_format_info(fmt, &tb_src_float, &tb_src_bits) != 0) {
@@ -205,11 +217,11 @@ static DWORD WINAPI tb_mic_thread_main(LPVOID unused) {
     tb_src_rate = fmt->nSamplesPerSec;
     tb_src_ch = fmt->nChannels ? fmt->nChannels : 1;
     hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, fmt, NULL);
-    if (FAILED(hr)) { tb_set_err("cannot initialize WASAPI capture"); goto done; }
+    if (FAILED(hr)) { if (!tb_mic_refused(hr)) tb_set_err("cannot initialize WASAPI capture"); goto done; }
     hr = IAudioClient_GetService(client, &tb_IID_IAudioCaptureClient, (void **)&cap);
     if (FAILED(hr)) { tb_set_err("cannot open the WASAPI capture client"); goto done; }
     hr = IAudioClient_Start(client);
-    if (FAILED(hr)) { tb_set_err("cannot start the microphone"); goto done; }
+    if (FAILED(hr)) { if (!tb_mic_refused(hr)) tb_set_err("cannot start the microphone"); goto done; }
     _snprintf(tb_mic_desc, sizeof(tb_mic_desc), "default input, %.0f kHz, %u channel%s",
               tb_src_rate / 1000.0, tb_src_ch, tb_src_ch == 1 ? "" : "s");
     while (WaitForSingleObject(tb_mic_stop_ev, 10) == WAIT_TIMEOUT) {
@@ -251,6 +263,7 @@ static BOOL WINAPI tb_mic_ctrl(DWORD type) {
 
 int32_t tb_mic_start(void) {
     tb_err[0] = 0;
+    InterlockedExchange(&tb_mic_was_denied, 0);
     tb_mic_lock_init();
     tb_mic_stop();
     tb_mic_stop_ev = CreateEventA(NULL, TRUE, FALSE, NULL);

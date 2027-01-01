@@ -21,14 +21,12 @@ pub struct RewriteOut {
 
 pub fn dict_path(dir: str) -> str { std.path.join(dir, "mochi-dict.json") }
 
-pub fn load_dict(dir: str) -> DictDoc needs { std.sys.Fs } fails { std.sys.IoError } {
+/// A dictionary file Mochi cannot read (a typo from editing it by hand, say) is kept as
+/// `mochi-dict.json.unreadable` before the next save.
+pub fn load_dict(dir: str) -> DictDoc needs { std.sys.Fs } {
     let path = dict_path(dir)
-    if !std.sys.Fs.exists(path)? { return DictDoc {} }
-    let text = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => return DictDoc {}
-        std.Malformed { .. } => return DictDoc {}
-    }
-    std.json.decode<DictDoc>(text) catch { std.json.Bad { .. } => DictDoc {} }
+    let .Some(text) = read_doc(path) else { return DictDoc {} }
+    std.json.decode<DictDoc>(text) catch { std.json.Bad { .. } => { keep_unreadable(path); DictDoc {} } }
 }
 
 pub fn save_dict(dir: str, doc: DictDoc) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -163,29 +161,16 @@ priv fn find_phrase(ws: [str], a: str, b: str) -> Option<u64> {
     .None
 }
 
+/// "scratch that" drops what came before it. It is the only rule: "actually" and "never mind" are
+/// everyday words ("this is actually a good idea", "never mind, I found it"), and a rule cannot tell
+/// a correction from a genuine use, so deleting on them loses what people meant to say.
 priv fn apply_backtrack(ws: Vec<str>) -> Vec<str> {
     if find_phrase(ws, "scratch", "that") is .Some(i) {
         let out: Vec<str> = []
         for k in i + 2..ws.len() { out.push(ws[k].clone()) }
         return out
     }
-    if find_phrase(ws, "never", "mind") is .Some(i) {
-        let out: Vec<str> = []
-        for k in i + 2..ws.len() { out.push(ws[k].clone()) }
-        return out
-    }
-    let out: Vec<str> = []
-    let i: u64 = 0
-    while i < ws.len() {
-        if bare(ws[i]) == "actually" && out.len() > 0 && i + 1 < ws.len() {
-            out.clear()
-            i += 1
-            continue
-        }
-        out.push(ws[i].clone())
-        i += 1
-    }
-    out
+    ws.clone()
 }
 
 priv fn ordinal_n(w: str) -> u64 {
@@ -316,6 +301,12 @@ test "spoken mark replaces the model's own" {
 test "rewrite backtrack scratch that" {
     let r = rewrite_text("meet on Tuesday scratch that Wednesday at noon", DictDoc {}, false)
     assert r.text == "Wednesday at noon"
+}
+
+test "everyday words are not taken as corrections" {
+    assert rewrite_text("This is actually a good idea.", DictDoc {}, false).text == "This is actually a good idea."
+    assert rewrite_text("Never mind, I found it.", DictDoc {}, false).text == "Never mind, I found it."
+    assert rewrite_text("I told her never mind the delay.", DictDoc {}, false).text == "I told her never mind the delay."
 }
 
 test "rewrite numbered list" {
