@@ -30,7 +30,7 @@ blood build --release -o mochi
 
 Avatar changes must pass:
 
-```
+```sh
 node .agents/skills/generate-avatar/scripts/validate.mjs --strict assets/avatar/mochi.json
 ```
 
@@ -41,6 +41,13 @@ node .agents/skills/generate-avatar/scripts/validate.mjs --strict assets/avatar/
 3. Run `blood check`, `blood test`, and `blood lint` in `app/`, and `blood check` in `engine/`.
 4. Update docs if behavior, install, or metrics changed.
 5. Fill in the pull request template.
+
+What happens next:
+
+- A maintainer approves the CI run on your pull request. Workflows from forks don't start on their own.
+- `ci (windows)` and `ci (macos)` must pass. Changes to `engine/` also run the benchmarks; those numbers come from shared VMs and don't block a merge.
+- A code owner reviews. Pushing again after an approval asks for a fresh review.
+- Nobody pushes to `main` directly, maintainers included.
 
 Maintainers may refuse a change that weakens local-first privacy, adds telemetry by default, or ships an unexplained binary.
 

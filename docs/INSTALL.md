@@ -7,7 +7,7 @@ You do not need to clone the repo or install a compiler. Every file is on [GitHu
 Needs a 64-bit Intel or AMD processor with AVX2 (most PCs from 2015 on).
 
 1. Download **Mochi-Setup-x64.exe**.
-2. Optional: check it. In PowerShell, `Get-FileHash .\Mochi-Setup-x64.exe` should match its line in `SHA256SUMS.txt`.
+2. Optional: check it. In PowerShell, `Get-FileHash .\Mochi-Setup-x64.exe` should match its line in `SHA256SUMS.txt`. With the [GitHub CLI](https://cli.github.com), `gh attestation verify .\Mochi-Setup-x64.exe --repo hatif03/mochi` also proves that this repository's release workflow built the file.
 3. Run it. It is not code-signed yet, so SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**. It installs for your user only, into `%LOCALAPPDATA%\Programs\Mochi`, with no admin prompt.
 4. Mochi opens on its setup: pick languages, let them download (about 40 MB for the first one), check the microphone, try the key, dictate a sentence.
 5. Hold **Ctrl + Win** in any app, talk, let go. **Esc** cancels.
@@ -20,7 +20,7 @@ Closing the window keeps Mochi running so the key keeps working; **Quit Mochi** 
 
 Needs an M1 or newer Mac with macOS 15 or later. Intel Macs are not supported.
 
-1. Download **Mochi-macos-arm64.dmg**, open it, and drag **Mochi** to **Applications**.
+1. Download **Mochi-macos-arm64.dmg**, open it, and drag **Mochi** to **Applications**. Optional: `shasum -a 256 Mochi-macos-arm64.dmg` should match `SHA256SUMS.txt`, and `gh attestation verify Mochi-macos-arm64.dmg --repo hatif03/mochi` should pass.
 2. Open Mochi. It is not notarized yet, so macOS stops the first launch: open **System Settings → Privacy & Security**, scroll to the message about Mochi, choose **Open Anyway**, and confirm. (Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/Mochi.app`.)
 3. Allow the **Microphone** when asked. Allow **Accessibility** (and **Input Monitoring** if macOS asks) in Privacy & Security, so Mochi can see the talk key and paste.
 4. Follow the setup, then hold **Control + Option** in any app, talk, let go.
