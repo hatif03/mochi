@@ -1,7 +1,10 @@
-// Windows talk keys, hands-free, paste-last hotkeys, clipboard paste, start at sign-in.
+// Windows talk keys, hands-free, paste-last hotkeys, tray icon, cues, clipboard paste, start at sign-in.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <mmsystem.h>
+#include <wtsapi32.h>
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -18,12 +21,17 @@ static volatile LONG tb_active;   // a dictation session is running
 static int tb_locked;             // hands-free: keep listening after the keys are released
 static int tb_combo;              // talk keys currently down
 static int k_lctrl, k_rctrl, k_lwin, k_rwin, k_lalt, k_ralt, k_lshift, k_rshift, k_caps;
-static int tb_eat_space, tb_eat_z, tb_eat_x;
+static int tb_eat_space, tb_eat_z, tb_eat_x, tb_eat_esc;
+static int tb_after_stop;         // a hands-free session was just stopped with the talk keys
+static ULONGLONG tb_down_at;      // when the talk keys last went down
+static int tb_tapped;             // ... and were let go again within 300 ms
 
 #define TB_WM_MASK (WM_APP + 7)
+#define TB_WM_REHOOK (WM_APP + 8)
 
 // Poll codes: 1 start, 2 end, 3 cancel (Esc), 4 still listening, 5 paste last, 6 hands-free on,
-// 7 copy last, 8 quiet cancel (another shortcut was pressed with the talk keys).
+// 7 copy last, 8 quiet cancel (another shortcut was pressed with the talk keys, or the screen
+// locked), 9 open Mochi (tray), 10 quit (tray), 11 hide or show the bar (tray).
 static CRITICAL_SECTION tb_q_lock;
 static int tb_q_ready;
 static int32_t tb_q[32];
@@ -92,21 +100,31 @@ static LRESULT CALLBACK tb_ll_key(int code, WPARAM wp, LPARAM lp) {
     case VK_CAPITAL: k_caps = down; if (tb_preset == 2) eat = 1; break;
     }
     int combo = tb_combo_now();
+    int ctrl_win = (k_lctrl || k_rctrl) && (k_lwin || k_rwin);
     if (combo && !tb_combo) {
         tb_combo = 1;
+        ULONGLONG now = GetTickCount64();
+        // A second press within half a second of a short tap starts hands-free, as in Wispr Flow.
+        int twice = tb_tapped && now - tb_down_at < 500;
+        tb_down_at = now;
+        tb_tapped = 0;
         if (!tb_active) {
             InterlockedExchange(&tb_active, 1);
-            tb_locked = 0;
+            tb_locked = twice;
             tb_q_push(1);
+            if (twice) tb_q_push(6);
         } else if (tb_locked) {
             InterlockedExchange(&tb_active, 0);
             tb_locked = 0;
+            tb_after_stop = 1;
             tb_q_push(2);
         }
         // Tap an unassigned key while Win is down so releasing Win does not open Start.
         if (tb_preset == 0 && tb_hook_tid) PostThreadMessageA(tb_hook_tid, TB_WM_MASK, 0, 0);
     } else if (!combo && tb_combo) {
         tb_combo = 0;
+        tb_after_stop = 0;
+        tb_tapped = GetTickCount64() - tb_down_at < 300;
         if (tb_active && !tb_locked) {
             InterlockedExchange(&tb_active, 0);
             tb_q_push(2);
@@ -118,15 +136,40 @@ static LRESULT CALLBACK tb_ll_key(int code, WPARAM wp, LPARAM lp) {
             tb_eat_space = 1;
             tb_q_push(6);
             eat = 1;
+        } else if (down && ctrl_win && !tb_eat_space && (tb_preset != 0 || tb_after_stop)) {
+            // Ctrl + Win + Space is the hands-free shortcut whatever the talk key is: it starts a
+            // session that keeps listening, and stops one. With Ctrl + Win as the talk key the press
+            // has already stopped it; only the Space is left to swallow.
+            if (tb_after_stop) {
+                tb_after_stop = 0;
+            } else if (!tb_active) {
+                InterlockedExchange(&tb_active, 1);
+                tb_locked = 1;
+                tb_q_push(1);
+                tb_q_push(6);
+            } else if (tb_locked) {
+                InterlockedExchange(&tb_active, 0);
+                tb_locked = 0;
+                tb_q_push(2);
+            }
+            tb_eat_space = 1;
+            eat = 1;
+            if (tb_hook_tid) PostThreadMessageA(tb_hook_tid, TB_WM_MASK, 0, 0);
         } else if (tb_eat_space) {
             eat = 1;
             if (up) tb_eat_space = 0;
         }
     } else if (vk == VK_ESCAPE) {
+        // Esc that cancels a dictation is Mochi's: the app under it never sees that press.
         if (down && tb_active) {
             InterlockedExchange(&tb_active, 0);
             tb_locked = 0;
             tb_q_push(3);
+            tb_eat_esc = 1;
+        }
+        if (tb_eat_esc) {
+            eat = 1;
+            if (up) tb_eat_esc = 0;
         }
     } else if (down && tb_active && !tb_locked && tb_combo && !tb_is_modifier(vk)) {
         // Ctrl+Win+D and friends belong to Windows: drop this session quietly.
@@ -149,6 +192,12 @@ static LRESULT CALLBACK tb_ll_key(int code, WPARAM wp, LPARAM lp) {
 
 static void tb_send_vk(WORD vk, int up);
 
+static void tb_keys_up(void) {
+    k_lctrl = k_rctrl = k_lwin = k_rwin = k_lalt = k_ralt = k_lshift = k_rshift = k_caps = 0;
+    tb_combo = tb_after_stop = tb_tapped = 0;
+    tb_eat_space = tb_eat_z = tb_eat_x = tb_eat_esc = 0;
+}
+
 static DWORD WINAPI tb_hook_main(LPVOID unused) {
     (void)unused;
     tb_hook_tid = GetCurrentThreadId();
@@ -158,6 +207,14 @@ static DWORD WINAPI tb_hook_main(LPVOID unused) {
         if (msg.hwnd == NULL && msg.message == TB_WM_MASK) {
             tb_send_vk(0xE8, 0);
             tb_send_vk(0xE8, 1);
+            continue;
+        }
+        // After sleep or the lock screen: Windows may have dropped the hook, and key-ups made on the
+        // secure desktop never arrived, so a held Win would otherwise turn a later Ctrl into a dictation.
+        if (msg.hwnd == NULL && msg.message == TB_WM_REHOOK) {
+            if (tb_hook) UnhookWindowsHookEx(tb_hook);
+            tb_keys_up();
+            tb_hook = SetWindowsHookExA(WH_KEYBOARD_LL, tb_ll_key, GetModuleHandleA(NULL), 0);
             continue;
         }
         TranslateMessage(&msg);
@@ -176,8 +233,8 @@ int32_t ms_hook_start(void) {
     tb_active = 0;
     tb_locked = tb_combo = 0;
     tb_q_head = tb_q_len = 0;
-    k_lctrl = k_rctrl = k_lwin = k_rwin = k_lalt = k_ralt = k_lshift = k_rshift = k_caps = 0;
-    tb_eat_space = tb_eat_z = tb_eat_x = 0;
+    tb_keys_up();
+    tb_down_at = 0;
     tb_hook_thread = CreateThread(NULL, 0, tb_hook_main, NULL, 0, NULL);
     return tb_hook_thread ? 0 : -1;
 }
@@ -206,6 +263,217 @@ int32_t ms_hook_reset(void) {
     return 0;
 }
 
+// A hands-free session the app started (a click on the bar): the talk keys or the hands-free
+// shortcut stop it and Esc cancels it, as if it had been started from the keyboard.
+int32_t ms_hook_lock(void) {
+    InterlockedExchange(&tb_active, 1);
+    tb_locked = 1;
+    return 0;
+}
+
+// ---- tray icon ------------------------------------------------------------------------------
+// A hidden window on its own thread owns the notification-area icon, and also hears about
+// sleep, wake and the lock screen. Clicks become poll codes for the app.
+
+#define TB_WM_TRAY (WM_APP + 20)
+static HANDLE tb_tray_thread;
+static HWND tb_tray_hwnd;
+static UINT tb_wm_taskbar;
+static volatile LONG tb_bar_hidden;
+
+static HICON tb_tray_icon(void) {
+    // Icon group 1 is the one the packager embeds; a dev build has none.
+    HICON i = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    return i ? i : LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+}
+
+static void tb_tray_add(HWND h) {
+    NOTIFYICONDATAW nd;
+    memset(&nd, 0, sizeof(nd));
+    nd.cbSize = sizeof(nd);
+    nd.hWnd = h;
+    nd.uID = 1;
+    nd.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nd.uCallbackMessage = TB_WM_TRAY;
+    nd.hIcon = tb_tray_icon();
+    lstrcpynW(nd.szTip, L"Mochi", 64);
+    Shell_NotifyIconW(NIM_ADD, &nd);
+}
+
+static void tb_tray_remove(HWND h) {
+    NOTIFYICONDATAW nd;
+    memset(&nd, 0, sizeof(nd));
+    nd.cbSize = sizeof(nd);
+    nd.hWnd = h;
+    nd.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &nd);
+}
+
+// Brings Mochi's window forward when it is already showing behind other windows; a hidden one
+// is shown by the app, which then comes to the front by itself.
+static BOOL CALLBACK tb_raise_one(HWND h, LPARAM lp) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != GetCurrentProcessId() || h == (HWND)lp || !IsWindowVisible(h)) return TRUE;
+    if (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;  // the bar
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+    return FALSE;
+}
+
+static void tb_open(HWND h) {
+    tb_q_push(9);
+    EnumWindows(tb_raise_one, (LPARAM)h);
+}
+
+static void tb_tray_menu(HWND h) {
+    POINT p;
+    GetCursorPos(&p);
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    AppendMenuW(m, MF_STRING, 1, L"Open Mochi");
+    AppendMenuW(m, MF_STRING, 2, L"Copy last transcript\tAlt+Shift+X");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, 3, tb_bar_hidden ? L"Show the Mochi bar" : L"Hide the Mochi bar for 1 hour");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, 4, L"Quit Mochi");
+    SetMenuDefaultItem(m, 1, FALSE);
+    // The documented dance for tray menus: own the foreground so the menu closes on an outside click.
+    SetForegroundWindow(h);
+    int cmd = (int)TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
+    PostMessageW(h, WM_NULL, 0, 0);
+    DestroyMenu(m);
+    if (cmd == 1) tb_open(h);
+    else if (cmd == 2) tb_q_push(7);
+    else if (cmd == 3) tb_q_push(11);
+    else if (cmd == 4) tb_q_push(10);
+}
+
+static void tb_rehook(void) {
+    if (tb_hook_tid) PostThreadMessageA(tb_hook_tid, TB_WM_REHOOK, 0, 0);
+}
+
+static LRESULT CALLBACK tb_tray_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == TB_WM_TRAY) {
+        if (lp == WM_LBUTTONUP) tb_open(h);
+        else if (lp == WM_RBUTTONUP) tb_tray_menu(h);
+        return 0;
+    }
+    if (tb_wm_taskbar && msg == tb_wm_taskbar) { tb_tray_add(h); return 0; }  // Explorer restarted
+    if (msg == WM_WTSSESSION_CHANGE) {
+        if (wp == WTS_SESSION_LOCK && tb_active) {
+            // Nothing is recorded behind the lock screen.
+            InterlockedExchange(&tb_active, 0);
+            tb_locked = 0;
+            tb_q_push(8);
+        }
+        if (wp == WTS_SESSION_UNLOCK || wp == WTS_SESSION_LOGON) tb_rehook();
+        return 0;
+    }
+    if (msg == WM_POWERBROADCAST) {
+        if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) tb_rehook();
+        return TRUE;
+    }
+    if (msg == WM_DESTROY) {
+        tb_tray_remove(h);
+        WTSUnRegisterSessionNotification(h);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static DWORD WINAPI tb_tray_main(LPVOID unused) {
+    (void)unused;
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = tb_tray_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"MochiTray";
+    RegisterClassExW(&wc);
+    tb_wm_taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+    HWND h = CreateWindowExW(WS_EX_TOOLWINDOW, L"MochiTray", L"Mochi", WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
+    if (!h) return 1;
+    tb_tray_hwnd = h;
+    tb_tray_add(h);
+    WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+    MSG m;
+    while (GetMessageW(&m, NULL, 0, 0) > 0) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    tb_tray_hwnd = NULL;
+    return 0;
+}
+
+int32_t ms_tray_start(void) {
+    if (tb_tray_thread) return 0;
+    if (!tb_q_ready) { InitializeCriticalSection(&tb_q_lock); tb_q_ready = 1; }
+    tb_tray_thread = CreateThread(NULL, 0, tb_tray_main, NULL, 0, NULL);
+    return tb_tray_thread ? 0 : -1;
+}
+
+int32_t ms_tray_stop(void) {
+    if (tb_tray_hwnd) PostMessageW(tb_tray_hwnd, WM_CLOSE, 0, 0);
+    if (tb_tray_thread) {
+        WaitForSingleObject(tb_tray_thread, 2000);
+        CloseHandle(tb_tray_thread);
+        tb_tray_thread = NULL;
+    }
+    return 0;
+}
+
+// The tray menu at the pointer: a right-click on the bar.
+int32_t ms_tray_menu(void) {
+    if (!tb_tray_hwnd) return -1;
+    PostMessageW(tb_tray_hwnd, TB_WM_TRAY, 0, WM_RBUTTONUP);
+    return 0;
+}
+
+// Whether the bar is hidden right now, so the tray menu can offer the opposite.
+int32_t ms_tray_state(int32_t bar_hidden) {
+    InterlockedExchange(&tb_bar_hidden, bar_hidden ? 1 : 0);
+    return 0;
+}
+
+// ---- cues -----------------------------------------------------------------------------------
+// Two soft 70 ms tones, made in memory once: rising when the microphone is live, falling when
+// Mochi stops listening. No sound files ship with the app.
+
+static BYTE *tb_cue_wav[2];
+
+static BYTE *tb_make_cue(int rising) {
+    const int rate = 22050, n = rate * 7 / 100;
+    BYTE *b = (BYTE *)malloc(44 + (size_t)n * 2);
+    if (!b) return NULL;
+    DWORD data = (DWORD)n * 2, riff = 36 + data, fmt = 16, rate_u = (DWORD)rate, bps = (DWORD)rate * 2;
+    WORD pcm = 1, ch = 1, align = 2, bits = 16;
+    memcpy(b, "RIFF", 4); memcpy(b + 4, &riff, 4); memcpy(b + 8, "WAVEfmt ", 8);
+    memcpy(b + 16, &fmt, 4); memcpy(b + 20, &pcm, 2); memcpy(b + 22, &ch, 2); memcpy(b + 24, &rate_u, 4);
+    memcpy(b + 28, &bps, 4); memcpy(b + 32, &align, 2); memcpy(b + 34, &bits, 2);
+    memcpy(b + 36, "data", 4); memcpy(b + 40, &data, 4);
+    double phase = 0.0;
+    for (int i = 0; i < n; i++) {
+        double t = (double)i / n;
+        double f = rising ? 660.0 + 330.0 * t : 990.0 - 330.0 * t;
+        phase += 2.0 * 3.14159265358979 * f / rate;
+        double fade = t < 0.15 ? t / 0.15 : (t > 0.6 ? (1.0 - t) / 0.4 : 1.0);
+        short v = (short)(sin(phase) * fade * 0.16 * 32767.0);
+        memcpy(b + 44 + 2 * i, &v, 2);
+    }
+    return b;
+}
+
+// kind 0: listening started, 1: stopped.
+int32_t ms_cue(int32_t kind) {
+    if (kind < 0 || kind > 1) return -1;
+    if (!tb_cue_wav[kind]) tb_cue_wav[kind] = tb_make_cue(kind == 0);
+    if (!tb_cue_wav[kind]) return -1;
+    return PlaySoundW((LPCWSTR)tb_cue_wav[kind], NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) ? 0 : -1;
+}
+
 int32_t ms_hook_poll(void) {
     int32_t ev = tb_q_pop();
     if (ev) return ev;
@@ -220,7 +488,8 @@ uint64_t ms_exe_path(uint8_t *dst, size_t len) {
     return u > 0 ? (uint64_t)u : 0;
 }
 
-// Start at sign-in: HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Mochi.
+// Start at sign-in: HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Mochi, started with
+// --background so it comes up as the bar and the tray icon, without the window.
 int32_t ms_autostart(int32_t on, const uint8_t *path, size_t n) {
     const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     if (!on) {
@@ -230,16 +499,34 @@ int32_t ms_autostart(int32_t on, const uint8_t *path, size_t n) {
     wchar_t *w = NULL;
     size_t wn = 0;
     if (tb_utf8_to_wide(path, n, &w, &wn) != 0) return -1;
-    wchar_t *q = (wchar_t *)malloc((wn + 3) * sizeof(wchar_t));
+    const wchar_t *flag = L" --background";
+    size_t fn = wcslen(flag);
+    wchar_t *q = (wchar_t *)malloc((wn + fn + 3) * sizeof(wchar_t));
     if (!q) { free(w); return -1; }
     q[0] = L'"';
     memcpy(q + 1, w, wn * sizeof(wchar_t));
     q[wn + 1] = L'"';
-    q[wn + 2] = 0;
-    LSTATUS r = RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Mochi", REG_SZ, q, (DWORD)((wn + 3) * sizeof(wchar_t)));
+    memcpy(q + wn + 2, flag, fn * sizeof(wchar_t));
+    q[wn + 2 + fn] = 0;
+    LSTATUS r = RegSetKeyValueW(HKEY_CURRENT_USER, key, L"Mochi", REG_SZ, q, (DWORD)((wn + fn + 3) * sizeof(wchar_t)));
     free(q);
     free(w);
     return r == ERROR_SUCCESS ? 0 : -1;
+}
+
+// Entries from before --background start the window at sign-in. Rewrite only an entry in that
+// old form that starts this very program: another copy's entry is left alone.
+int32_t ms_autostart_upgrade(const uint8_t *path, size_t n) {
+    wchar_t buf[2048];
+    DWORD sz = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", L"Mochi", RRF_RT_REG_SZ, NULL, buf, &sz) != ERROR_SUCCESS) return 0;
+    wchar_t *w = NULL;
+    size_t wn = 0;
+    if (tb_utf8_to_wide(path, n, &w, &wn) != 0) return -1;
+    int old = wcslen(buf) == wn + 2 && buf[0] == L'"' && buf[wn + 1] == L'"' &&
+              CompareStringOrdinal(buf + 1, (int)wn, w, (int)wn, TRUE) == CSTR_EQUAL;
+    free(w);
+    return old ? ms_autostart(1, path, n) : 0;
 }
 
 int32_t ms_autostart_on(void) {

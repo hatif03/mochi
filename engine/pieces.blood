@@ -4,6 +4,9 @@
 /// speech. A piece cut at 20 s keeps its words up to the last . ? ! (else up to its longest pause) and the rest is
 /// decoded again with the next piece, with 1 s (4 s) of left context. Pauses longer than 1.6 s are shortened before
 /// decoding (`compress`), as tinyasr's live session does.
+///
+/// A `Stream` runs the same pipeline while the audio is still arriving: every piece the audio has settled is
+/// decoded at once, so when the speaker lets go only the last piece is left, and the text equals a file pass.
 namespace ta
 
 pub const FR: u64 = 640
@@ -255,13 +258,24 @@ priv fn cut_rule(ws: [W], b: u64, lang: LangInfo) -> (u64, u64, u64) {
     (jj + 1, cut(ws, jj), 100)
 }
 
-/// The pieces from `open0` (with `ctx` frames of left context) to the end of the audio, none decoded yet.
-priv fn scan(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], open0_in: u64, ctx_in: u64, beam: u64) -> Vec<Rec> needs { GpuSys, std.tasks.Tasks } fails { GpuError } {
+/// Where the next piece starts: its first frame, its frames of left context, and the last frame the
+/// end-of-turn head was asked about.
+pub struct Cursor {
+    pub open0: u64 = 0
+    pub ctx: u64 = 0
+    pub tried: u64 = 0
+}
+
+/// The pieces from `cur` to the end of the audio's settled frames (`e.vs.frames`), none decoded yet, if
+/// beam search is not needed to cut them. `live`: more audio is coming, so a piece that has not ended yet
+/// (or whose pause runs past the frames so far) is left for later, and `cur` says where to go on from.
+/// Every decision reads only frames before `e.vs.frames`, so resuming gives the pieces a file pass finds.
+priv fn scan(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], mut cur: Cursor, live: bool, beam: u64) -> Vec<Rec> needs { GpuSys, std.tasks.Tasks } fails { GpuError } {
     let n = e.vs.frames
     let recs: Vec<Rec> = []
-    let open0 = open0_in
-    let ctx = ctx_in
-    let tried: u64 = 0
+    let open0 = cur.open0
+    let ctx = cur.ctx
+    let tried = cur.tried
     loop {
         let first = open0
         while first < n {
@@ -279,10 +293,13 @@ priv fn scan(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], open0_in: u64, 
         let pre_te: u64 = 0
         let pre_map: Vec<u64> = []
         let have_pre = false
+        let stalled = false
         while b < n && b < cap_end && quiet < LONG {
             quiet = if e.vs.vf[b] { 0 } else { quiet + 1 }
             b += 1
             if e.has_eou && quiet == PADF {
+                // Live, the pause may go on past the frames so far: decide once they have arrived.
+                if live && b + PADF > n { stalled = true; break }
                 let silent = true
                 for f in b..std.num.min(b + PADF, n) { if e.vs.vf[f] { silent = false } }
                 if b > tried && silent {
@@ -313,6 +330,7 @@ priv fn scan(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], open0_in: u64, 
         let end = eou || quiet >= LONG
         let full = !end && b >= cap_end && b < n
         let last = !end && b >= n
+        if live && (stalled || (!end && !full)) { break }
         let a = if open0 > ctx { open0 - ctx } else { 0 }
         let rec = Rec { enc: [], te: 0, map: [], open0: open0, b: b, quiet: quiet, end: end, last: last, full: full, next: b, nctx: 0, done: false, ws: [] }
         if have_pre {
@@ -345,13 +363,14 @@ priv fn scan(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], open0_in: u64, 
         tried = 0
         recs.push(rec)
     }
+    cur.open0 = open0
+    cur.ctx = ctx
+    cur.tried = tried
     recs
 }
 
-/// The pieces of the recording `x` (16 kHz, whole 40 ms frames) with speech flags `vf`: each piece's words.
-/// Pieces that end a sentence are decoded together, in one beam search dispatch.
-pub fn transcribe_pieces(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], beam: u64) -> Vec<Vec<str>> needs { GpuSys, std.tasks.Tasks, std.sys.Env, std.sys.Stdio } fails { GpuError } {
-    let done = scan(mut e, mut d, pieces, x, 0, 0, beam)?
+/// Beam search for the pieces not decoded yet, together in one dispatch.
+priv fn decode_recs(mut e: Engine, mut d: Dev, pieces: [str], mut done: Vec<Rec>, beam: u64) needs { GpuSys } fails { GpuError } {
     let encs: Vec<f32> = []
     let frames: Vec<u64> = []
     let which: Vec<u64> = []
@@ -386,8 +405,21 @@ pub fn transcribe_pieces(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], bea
             done[which[q]] = r
         }
     }
+}
+
+/// The pieces of the recording `x` (16 kHz, whole 40 ms frames) with speech flags `vf`: each piece's words.
+/// Pieces that end a sentence are decoded together, in one beam search dispatch.
+pub fn transcribe_pieces(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], beam: u64) -> Vec<Vec<str>> needs { GpuSys, std.tasks.Tasks, std.sys.Env, std.sys.Stdio } fails { GpuError } {
+    let cur = Cursor {}
+    let done = scan(mut e, mut d, pieces, x, mut cur, false, beam)?
+    decode_recs(mut e, mut d, pieces, mut done, beam)?
     if (std.sys.Env.var("TA_PROF") ?? "").len() > 0 { std.sys.Stdio.eprintln("encoder: fbank ${e.fb_ns / 1000000} ms, encode ${e.sub_ns / 1000000} ms, vad ${e.vad_ns / 1000000} ms"); std.sys.Stdio.eprintln("pieces cut at 20 s: beam ${e.guess_ns / 1000000} ms; batch beam ${e.dec_ns / 1000000} ms; gpu busy ${d.gpu_ns / 1000000} ms, ${d.dispatches} dispatches") }
-    // the text, in order
+    render_recs(mut e, mut d, x, done)?
+}
+
+/// Each decoded piece's words as tinyasr shows them: sentence case, quotes, and the last piece closed
+/// with a full stop or "..." by the end-of-turn head.
+priv fn render_recs(mut e: Engine, mut d: Dev, x: [f32], done: [Rec]) -> Vec<Vec<str>> needs { GpuSys, std.tasks.Tasks } fails { GpuError } {
     let out: Vec<Vec<str>> = []
     let ended = true
     for r in done {
@@ -429,3 +461,41 @@ pub fn transcribe_pieces(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], bea
     out
 }
 
+/// A dictation transcribed while it is being spoken. `x` is every sample so far.
+pub struct Stream {
+    pub x: Vec<f32> = []
+    priv recs: Vec<Rec> = []
+    pub cur: Cursor = Cursor {}
+    /// Engine time spent while the audio was still coming in.
+    pub live_ns: u64 = 0
+    /// Pieces decoded before the end of the audio.
+    pub pieces: u64 = 0
+}
+
+pub fn Stream.new() -> Stream { Stream {} }
+
+/// More audio: every piece it settles is decoded now, while the speaker goes on. A frame's speech flag is
+/// final once every VAD chunk ending inside it is in, so the scan stops at the last whole chunk.
+pub fn Engine.stream_push(mut e: Engine, mut d: Dev, pieces: [str], mut st: Stream, more: [f32], beam: u64) needs { GpuSys, std.tasks.Tasks } fails { GpuError } {
+    let t0 = std.perf.now_ns()
+    for v in more { st.x.push(v) }
+    e.vs.frames = st.x.len() / VAD_CHUNK * VAD_CHUNK / FR
+    let got = scan(mut e, mut d, pieces, st.x, mut st.cur, true, beam)?
+    decode_recs(mut e, mut d, pieces, mut got, beam)?
+    for r in got { st.recs.push(r.clone()) }
+    st.pieces = st.recs.len()
+    st.live_ns += std.perf.now_ns() - t0
+}
+
+/// The end of the audio: the pieces left, then the whole text, as a file pass over the same samples gives it.
+pub fn Engine.stream_finish(mut e: Engine, mut d: Dev, pieces: [str], mut st: Stream, rest: [f32], beam: u64) -> Vec<Vec<str>> needs { GpuSys, std.tasks.Tasks } fails { GpuError } {
+    for v in rest { st.x.push(v) }
+    let rem = st.x.len() % FR
+    if rem != 0 { for _i in 0u64..FR - rem { st.x.push(0.0) } }
+    e.vs.frames = st.x.len() / FR
+    let got = scan(mut e, mut d, pieces, st.x, mut st.cur, false, beam)?
+    decode_recs(mut e, mut d, pieces, mut got, beam)?
+    for r in got { st.recs.push(r.clone()) }
+    st.pieces = st.recs.len()
+    render_recs(mut e, mut d, st.x, st.recs)?
+}

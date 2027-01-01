@@ -1,4 +1,5 @@
-/// Windows hold-to-talk: Ctrl+Win records, release transcribes with the engine, then paste.
+/// Dictation from a terminal: hold the talk key to record, release to transcribe with the engine,
+/// then paste; and one WAV to the clipboard.
 namespace mochi
 
 pub fn engine_path() -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
@@ -18,51 +19,37 @@ pub fn engine_path() -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { st
     "../engine/mochi-engine.exe"
 }
 
-pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
-    let pack = resolve_pack(lang) ?? ""
-    if pack.len() == 0 { fail HostError { message: "no pack for $lang" } }
-    let model = std.path.join(dir, pack_file_name(pack))
-    let vad = std.path.join(dir, "silero_vad.onnx")
-    let cmd = std.sys.command(engine_path()?)
-    cmd.args.push("transcribe")
-    cmd.args.push(model.clone())
-    cmd.args.push(wav.clone())
-    cmd.args.push("--lang")
-    cmd.args.push(lang.clone())
-    cmd.args.push("--vad")
-    cmd.args.push(vad.clone())
-    let out = std.sys.Process.run(cmd) catch {
-        std.sys.IoError { path: p, .. } => fail HostError { message: "cannot run engine at $p" }
-        std.sys.Nonzero { .. } => fail HostError { message: "engine transcribe failed" }
+/// One recording through a resident engine, as the app does it: the reply, or one saying why there
+/// is none.
+pub fn serve_once(mut e: Engine, mut kid: Option<std.sys.IoChild>, wav: str) -> ServeReply needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !engine_transcribe(mut e, mut kid, wav) { return ServeReply { ok: false, error: e.error.clone() } }
+    let t0 = std.perf.now_ns()
+    while std.perf.now_ns() - t0 < 60000000000u64 {
+        if engine_poll(mut e, mut kid) is .Some(r) { return r }
+        if !e.alive { break }
+        std.time.sleep(std.time.millis(2))
     }
-    out.stdout
+    ServeReply { ok: false, error: if e.error.len() > 0 { e.error.clone() } else { "no reply from the engine" } }
 }
 
-pub fn para_text(dir: str, text: str, lang: str) -> str needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
-    if std.text.char_count(text) < 300 { return text.clone() }
-    let model = std.path.join(dir, "tinypar.tpar")
-    if !std.sys.Fs.exists(model)? { return text.clone() }
-    let path = std.path.join(dir, "rewrite.txt")
-    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
-    let cmd = std.sys.command(engine_path()?)
-    cmd.args.push("para")
-    cmd.args.push(model.clone())
-    cmd.args.push(path.clone())
-    cmd.args.push("--lang")
-    cmd.args.push(lang.clone())
-    let out = std.sys.Process.run(cmd) catch {
-        std.sys.IoError { path: p, .. } => fail HostError { message: "cannot run engine at $p" }
-        std.sys.Nonzero { .. } => fail HostError { message: "engine para failed" }
-    }
-    out.stdout.trim().clone()
+/// One recording through an engine started for it, then stopped.
+pub fn transcribe_once(dir: str, lang: str, wav: str) -> ServeReply needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let e = Engine {}
+    let kid: Option<std.sys.IoChild> = .None
+    engine_start(mut e, mut kid, dir, lang)
+    let r = serve_once(mut e, mut kid, wav)
+    engine_stop(mut e, mut kid)
+    if move kid is .Some(c) { std.sys.IoChild.abort(move c) }
+    r
 }
 
-pub fn finish_text(dir: str, raw: str, lang: str, literal: bool) -> RewriteOut needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
-    let doc = load_dict(dir)
-    let rewritten = rewrite_text(raw, doc, literal)
-    if literal { return rewritten }
-    let text = para_text(dir, rewritten.text, lang)?
-    RewriteOut { raw: rewritten.raw, text: text }
+/// What the engine heard, cleaned up: with tinypar's line and paragraph breaks unless Literal is on,
+/// then the rewrite rules. `raw` stays what was heard.
+pub fn finish_text(dir: str, r: ServeReply, literal: bool) -> RewriteOut needs { std.sys.Fs } {
+    let heard = r.text.trim().clone()
+    let input = if !literal && r.para.len() > 0 { r.para.trim().clone() } else { heard.clone() }
+    let out = rewrite_text(input, load_dict(dir), literal)
+    RewriteOut { raw: heard, text: out.text }
 }
 
 priv fn record_until_release() -> Vec<f32> needs { HostIo } {
@@ -85,7 +72,7 @@ pub fn dictate_loop() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Std
     if doc.langs.len() == 0 { fail HostError { message: "add a language in setup first" } }
     hook_start()?
     mic_start()?
-    std.sys.Stdio.write_out(std.bytes.of_str("Mochi dictate: hold Ctrl+Win, release to paste. Esc cancels. Mic: ${mic_name()}\n"))?
+    std.sys.Stdio.write_out(std.bytes.of_str("Mochi dictate: hold the talk key, release to paste. Esc cancels. Mic: ${mic_name()}\n"))?
     mic_stop()
     loop {
         let ev = hook_poll()
@@ -102,9 +89,10 @@ pub fn dictate_loop() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Std
                 let wav = std.path.join(dir, "dictate.wav")
                 write_wav16(wav, samples.view_of())?
                 let t0 = std.perf.now_ns()
-                let raw = transcribe_wav(dir, wav, doc.default_lang)?.trim()
-                let done = finish_text(dir, raw, doc.default_lang, doc.literal)?
-                let text = done.text
+                let r = transcribe_once(dir, doc.default_lang, wav)
+                forget(wav)
+                if !r.ok { fail HostError { message: r.error.clone() } }
+                let text = finish_text(dir, r, doc.literal).text
                 let ms = (std.perf.now_ns() - t0) / 1000000
                 std.sys.Stdio.write_out(std.bytes.of_str("$text\n(${ms} ms)\n"))?
                 if text.len() > 0 { paste_text("$text ")? }
@@ -114,12 +102,13 @@ pub fn dictate_loop() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Std
     }
 }
 
-pub fn dictate_file(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } fails { HostError, std.sys.IoError } {
+pub fn dictate_file(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { HostError, std.sys.IoError } {
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
     let t0 = std.perf.now_ns()
-    let raw = transcribe_wav(dir, wav, doc.default_lang)?.trim()
-    let done = finish_text(dir, raw, doc.default_lang, doc.literal)?
+    let r = transcribe_once(dir, doc.default_lang, std.path.normalize(wav))
+    if !r.ok { fail HostError { message: r.error.clone() } }
+    let done = finish_text(dir, r, doc.literal)
     let text = done.text
     let ms = (std.perf.now_ns() - t0) / 1000000
     std.sys.Stdio.write_out(std.bytes.of_str("raw: ${done.raw}\n$text\n"))?

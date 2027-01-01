@@ -16,7 +16,7 @@ Package {
             c_sources: ["win_bridge.c", "win_input.c"]
             include_dirs: ["."]
             c_flags: ["-O2"]
-            libs: ["ole32", "winmm", "user32", "advapi32", "shell32"]
+            libs: ["ole32", "winmm", "user32", "advapi32", "shell32", "wtsapi32"]
         }
         macos: Link {
             c_sources: ["metal_bridge.m", "mac_input.m"]

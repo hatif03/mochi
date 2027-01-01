@@ -127,6 +127,19 @@ Machine for L69–L91: the machine table above (HP Laptop 14s-dy5xxx, Windows 11
 
 L90 and L91 come from a throwaway build that was never committed: the hook also accepts Ctrl+Win events tagged by a script, and the microphone poll returns a text-to-speech WAV in real time. Everything after release is the shipping code. These are not a person pressing keys and talking into a microphone, so they are not the live release-to-paste number; that still needs 10 human dictations.
 
+### Streaming and structure (2027-01-01)
+
+Machine for L92–L97: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Iris Xe unused: every run here is on the CPU, Blood 0.0.28 #905363dd, Clang 23.1.7), on mains power, other apps open. Card: [media/bench-2027-01-01-i5-1235u.png](media/bench-2027-01-01-i5-1235u.png). Pack `en-ru-uk`, `--lang en` unless noted. Clips: `fixtures/en.wav`, and Windows text-to-speech clips made offline by `tools/tts_clips.ps1` into `fixtures/_tts/` (not committed).
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L92 | Streamed text vs one file pass | identical in 46 of 46 runs: 15 clips × 100, 500 and 2000 ms chunks, plus `ru.wav` with `--lang ru` at 500 ms. The 15: `fixtures/en.wav`, the 7 clips from `tools/tts_clips.ps1`, and 7 copies of the fixture clips in other languages run with `--lang en`, so those 7 test equality only, not accuracy | `mochi-engine stream PACK CLIP --vad VAD --lang en --chunk N --fast` |
+| L93 | Text ready after the end of the audio, fed from a file at real-time pace in 500 ms chunks: a simulation, not a live dictation | two runs each, one file pass → streamed. 87.6 s ending in silence: 29,128–30,397 → 28–36 ms (15 of 15 pieces done while the audio played, 20,165–28,471 ms of work during it). 60.3 s cut mid-word: 16,604–20,883 → 383–625 ms (11 of 12 pieces early). 13.0 s list: 2,825–4,689 → 19–30 ms (4 of 4). `fixtures/en.wav`, 5.4 s: 1,662–1,922 → 766–1,018 ms (1 of 2). 7.2 s single sentence with no pause: 1,666–2,458 → 1,324–2,077 ms (0 of 1: nothing in it ends before the audio does). Same text in every run | `mochi-engine stream PACK CLIP --vad VAD --lang en --chunk 500` |
+| L94 | The serve protocol as the app drives it: `A` every 500 ms (back to back, not paced), then `F`, then `T` on the same clip | `F` equal to `T` in `text` and `para` on 4 of 4 clips. After the end: `en.wav` 1,107 vs 1,716 ms; list clip (13.0 s) 10 vs 4,330 ms; 60.3 s cut mid-word 865 vs 21,848 ms; line-command clip (7.6 s) 9 vs 2,563 ms. Out-of-step offset refused, `C` then `F` is a file pass, missing file refused | `python tools/serve_stream.py ENGINE MODELS SCRATCH CLIPS` |
+| L95 | Release binaries after streaming and the rule rewrite | `engine/mochi-engine.exe` 1,425,408 bytes (L80: 1,394,688); `app/mochi.exe` 5,326,848 bytes | `blood build --release` |
+| L96 | Structure rules on TinyASR's own output for the 6 structure clips | 6 of 6 as intended: two lists (ordinal, and digits with short items), line and paragraph commands, a time and a day correction, and the counting-words prose clip unchanged | `mochi try fixtures/_tts/CLIP.wav` |
+| L97 | Rule properties under coverage-guided fuzzing | no invented words: 2,981 cases; no stray spaces or blank-line runs: 2,844 cases; no failures | `blood test -k "the rules" --fuzz 60s` in `app/` |
+
 What the app itself records per dictation (`models/mochi-history.json`, `models/mochi-stats.json`): words, audio ms, engine ms split into VAD, encoder and decoder, release-to-paste ms, device. Time saved = words × 60 / 52 WPM (average typing speed, Dhakal et al., CHI 2018) − speaking time − waiting time, floored at 0. Home shows words, time saved, speaking WPM, and the median release-to-paste of the last 20 dictations.
 
 CI runs `scripts/bench.py` on GitHub's `windows-latest` and `macos-latest` (Apple Silicon, Metal and `--cpu`) runners and writes the table to the job summary. Those are shared VMs: label them as such and never mix them into the laptop rows.
@@ -230,6 +243,9 @@ Claim only with a ledger ID.
 - On Apple Silicon, published tinyasr.blood Metal is faster than TinyASR Rust 4-thread on the 608 s clip (B1 vs B2, B3 vs B4). That is an upstream Blood+Metal result, not a Windows result.
 - TinyASR's small RAM and pack size (T2, T3, L8–L13) are the resource story versus Flow's hundreds of MB to >1 GB idle RAM (C3).
 - Blood gives one language for UI and engine, native `ui` on Windows and macOS, and a CPU encoder that can be checked against Metal (`--cpu`, `check`).
+- Effects make the offline promise a compile-time fact: `mochi.run_app` (window, talk key, microphone, paste) and the engine's `serve` have no network service in their `needs` rows, so a network call there does not build. `scripts/check-offline.sh` fails CI if the rows widen or native code names a network API.
+- Linear types keep the engine process from leaking: every exit path must stop its handle. The compiler refused a CLI loop that could exit without doing so.
+- Taped property tests (`(seed: u64, mut t: std.Tape)`) fuzz the rewrite rules with shrinking (L97).
 
 Do not claim Blood is faster on this Windows laptop until G1 and a timed comparison exist.
 
@@ -247,4 +263,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L88–L91: clip length scaling, a voice-dependent encoder cost, first scripted release-to-text and release-to-paste. |
 | 2027-01-01 | V1–V7: first GitHub runner VM results, Windows (CPU) and macOS (Metal and `--cpu`). |
 | 2027-01-01 | V8: the same Windows bench on an EPYC 7763 runner, about 2× slower than V1's EPYC 9V45. |
+| 2027-01-01 | L92–L97: streaming parity and timing, the serve protocol, binary sizes, structure rules on real output, rule fuzzing. |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |

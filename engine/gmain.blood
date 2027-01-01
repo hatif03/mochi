@@ -365,17 +365,23 @@ priv fn cmd_transcribe_vad(a: [str], vad_path: str, timing: bool, lang: str, for
     0
 }
 
-/// One `serve` reply: the transcript (pieces joined by newlines) and where the time went.
+/// One `serve` reply: the transcript on one line, the same with tinypar's breaks (`para`, "" when it
+/// has none), and where the time went.
+/// For a streamed dictation `total_ms` is the time after its end; `live_ms` the work done before it.
 @derive(std.Json)
 pub struct ServeReply {
     pub ok: bool = true
     pub text: str = ""
+    pub para: str = ""
     pub lang: str = ""
     pub audio_ms: u64 = 0
     pub vad_ms: u64 = 0
     pub enc_ms: u64 = 0
     pub dec_ms: u64 = 0
     pub total_ms: u64 = 0
+    pub live_ms: u64 = 0
+    pub streamed_ms: u64 = 0
+    pub pieces: u64 = 0
     pub load_ms: u64 = 0
     pub words: u64 = 0
     pub device: str = ""
@@ -411,24 +417,10 @@ priv fn next_line(mut pending: std.bytes.Bytes) -> Option<str> needs { std.sys.S
     }
 }
 
-/// serve MODEL.tzf --vad VAD [--lang CODE] [--cpu]: load once, then one request per stdin line.
-/// `T FILE.wav` transcribes, `L CODE` switches to another language of the same pack, `Q` quits.
-/// Every request gets one JSON line on stdout; the first line reports the load.
-priv fn cmd_serve(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, TzfError, GpuError, WavError, VadError } {
-    let force_cpu = false
-    let vadp = ""
-    let lang = ""
-    let k: u64 = 2
-    while k < a.len() {
-        if a[k] == "--cpu" { force_cpu = true; k += 1; continue }
-        if a[k] == "--vad" && k + 1 < a.len() { vadp = a[k + 1].clone(); k += 2; continue }
-        if a[k] == "--lang" && k + 1 < a.len() { lang = a[k + 1].clone(); k += 2; continue }
-        std.sys.Stdio.eprintln("unknown option ${a[k]}")
-        return 2
-    }
-    if vadp.len() == 0 { std.sys.Stdio.eprintln("serve needs --vad silero_vad.onnx"); return 2 }
-    let t0 = std.perf.now_ns()
-    let tz = Tzf.parse(std.sys.Fs.read(a[1])?, keep_tx)?
+/// A pack loaded for dictation: the engine, its device, the pack's token pieces and languages, the
+/// VAD thresholds, and which device runs what.
+priv fn load_engine(model: str, vadp: str, lang: str, force_cpu: bool) -> (Engine, Dev, Vec<str>, Vec<LangInfo>, f32, f32, str) needs { GpuSys, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, TzfError, GpuError, VadError } {
+    let tz = Tzf.parse(std.sys.Fs.read(model)?, keep_tx)?
     let langs = file_langs(tz)?
     let (lk, li) = pick_lang(tz, lang)?
     let (on, off) = vad_pair(tz)
@@ -449,15 +441,89 @@ priv fn cmd_serve(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.s
         if !cpu_dec { gd = .Some(GDec.upload(mut d, r)?) }
     }
     let device = if cpu { "cpu" } else if cpu_dec { "gpu-encoder+cpu-decoder" } else { "gpu" }
-    let load_ms = (std.perf.now_ns() - t0) / 1000000
     let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: VadStream.new(0, on, off), cpu: cpu, cpu_dec: cpu_dec, enc: m, lang: li, has_eou: has }
+    (e, d, pieces, langs, on, off, device)
+}
+
+/// A 16 kHz mono WAV named by a request.
+priv fn read_clip(path: str) -> Vec<f32> needs { std.sys.Fs } fails { WavError } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail WavError { message: "cannot read $path" } }
+    read_wav(bytes)?
+}
+
+/// Whether `head` is the start of `x`, sample for sample.
+priv fn same_start(x: [f32], head: [f32]) -> bool {
+    if head.len() == 0 || head.len() > x.len() { return false }
+    for i in 0u64..head.len() { if x[i] != head[i] { return false } }
+    true
+}
+
+/// The pieces as one line; the same with tinypar's line and paragraph breaks, when it is loaded and
+/// finds any (it leaves text under 300 characters alone), else ""; and the word count.
+priv fn serve_text(lines: [Vec<str>], para: Option<Para>, lang: str) -> (str, str, u64) needs { std.tasks.Tasks } {
+    let text = ""
+    let nw: u64 = 0
+    for l in lines {
+        for w in l {
+            if text.len() > 0 { text.push(" ") }
+            text.push(w)
+            nw += 1
+        }
+    }
+    if para is .Some(p) {
+        let broken = p.format(text, lang)
+        if broken != text { return (text, broken, nw) }
+    }
+    (text, "", nw)
+}
+
+/// serve MODEL.tzf --vad VAD [--para TINYPAR] [--lang CODE] [--cpu]: load once, then one request per
+/// stdin line, one JSON reply line each (the first reports the load).
+/// `T FILE.wav` transcribes a recording. While a dictation is still being spoken, `A OFFSET FILE.wav`
+/// adds its next samples (OFFSET: how many came before; 0 starts a new dictation) and the pieces they
+/// settle are decoded at once; `F FILE.wav` is then the whole recording, and only what is left is done.
+/// If the streamed samples are not the start of that recording, `F` is a plain `T`. `C` drops a
+/// dictation, `L CODE` switches to another language of the same pack, `Q` quits.
+priv fn cmd_serve(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, TzfError, GpuError, WavError, VadError } {
+    let force_cpu = false
+    let vadp = ""
+    let parap = ""
+    let lang = ""
+    let k: u64 = 2
+    while k < a.len() {
+        if a[k] == "--cpu" { force_cpu = true; k += 1; continue }
+        if a[k] == "--vad" && k + 1 < a.len() { vadp = a[k + 1].clone(); k += 2; continue }
+        if a[k] == "--para" && k + 1 < a.len() { parap = a[k + 1].clone(); k += 2; continue }
+        if a[k] == "--lang" && k + 1 < a.len() { lang = a[k + 1].clone(); k += 2; continue }
+        std.sys.Stdio.eprintln("unknown option ${a[k]}")
+        return 2
+    }
+    if vadp.len() == 0 { std.sys.Stdio.eprintln("serve needs --vad silero_vad.onnx"); return 2 }
+    let t0 = std.perf.now_ns()
+    let (e, d, pieces, langs, von, voff, device) = load_engine(a[1], vadp, lang, force_cpu)?
+    // Paragraph breaks are a bonus: without a readable tinypar the text stays one block.
+    let para: Option<Para> = .None
+    if parap.len() > 0 {
+        let bytes: Vec<u8> = std.sys.Fs.read(parap) ?? []
+        if bytes.len() > 0 { para = try Para.load(bytes) }
+    }
+    let load_ms = (std.perf.now_ns() - t0) / 1000000
     reply(ServeReply { lang: e.lang.code.clone(), load_ms: load_ms, device: device.clone() })
+    let st = Stream.new()
+    let streaming = false
     let pending = std.bytes.Bytes.new()
     loop {
         let .Some(line) = next_line(mut pending) else { return 0 }
         if line.len() == 0 { continue }
         if line == "Q" { return 0 }
+        if line == "C" {
+            st = Stream.new()
+            streaming = false
+            reply(ServeReply { lang: e.lang.code.clone(), device: device.clone() })
+            continue
+        }
         if line.starts_with("L ") {
+            streaming = false
             let want = line[2..line.len()].trim().clone()
             let pick = try one_lang(lang_codes(langs), want)
             if pick is .Ok(ix) {
@@ -469,53 +535,166 @@ priv fn cmd_serve(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.s
             }
             continue
         }
-        if !line.starts_with("T ") {
+        if line.starts_with("A ") {
+            let q0 = std.perf.now_ns()
+            let rest = line[2..line.len()].trim().clone()
+            let sp = rest.find(" ") ?? rest.len()
+            let at = std.num.parse_u64(rest[0..sp]) ?? std.u64.MAX
+            let path = if sp < rest.len() { rest[sp + 1..rest.len()].trim().clone() } else { "" }
+            let more = read_clip(path) catch {
+                WavError { message: msg } => { streaming = false; reply(ServeReply { ok: false, error: msg }); continue }
+            }
+            if at == 0 {
+                st = Stream.new()
+                e.vs = VadStream.new(0, von, voff)
+                streaming = true
+            } else if !streaming || at != st.x.len() {
+                streaming = false
+                reply(ServeReply { ok: false, error: "stream out of step" })
+                continue
+            }
+            let pushed = true
+            e.stream_push(mut d, pieces, mut st, more, 4) catch {
+                GpuError { message: msg } => { pushed = false; streaming = false; reply(ServeReply { ok: false, error: msg }) }
+            }
+            if !pushed { continue }
+            reply(ServeReply {
+                lang: e.lang.code.clone(),
+                audio_ms: st.x.len() / 16,
+                total_ms: (std.perf.now_ns() - q0) / 1000000,
+                live_ms: st.live_ns / 1000000,
+                pieces: st.pieces,
+                device: device.clone(),
+            })
+            continue
+        }
+        let is_f = line.starts_with("F ")
+        if !is_f && !line.starts_with("T ") {
             reply(ServeReply { ok: false, error: "unknown request" })
             continue
         }
         let path = line[2..line.len()].trim().clone()
         let q0 = std.perf.now_ns()
-        let bytes = std.sys.Fs.read(path) catch {
-            std.sys.IoError { .. } => { reply(ServeReply { ok: false, error: "cannot read $path" }); continue }
-        }
-        let x = read_wav(bytes) catch {
-            WavError { message: msg } => { reply(ServeReply { ok: false, error: msg }); continue }
+        let x = read_clip(path) catch {
+            WavError { message: msg } => { streaming = false; reply(ServeReply { ok: false, error: msg }); continue }
         }
         let audio_ms = x.len() / 16
-        let rem = x.len() % FR
-        if rem != 0 { for _i in 0u64..FR - rem { x.push(0.0) } }
-        let vs = VadStream.new(x.len() / FR, on, off)
-        e.vad.advance(mut vs, x, 1250)
-        e.vs = move vs
-        let q1 = std.perf.now_ns()
+        let reuse = is_f && streaming && same_start(x, st.x)
+        streaming = false
+        let live_ms: u64 = 0
+        let streamed_ms: u64 = 0
+        let early: u64 = 0
+        let q1 = q0
         e.encodes = 0
         e.enc_ns = 0
         e.dec_ns = 0
-        let lines = transcribe_pieces(mut e, mut d, pieces, x, 4) catch {
-            GpuError { message: msg } => { reply(ServeReply { ok: false, error: msg }); continue }
-        }
-        let text = ""
-        let nw: u64 = 0
-        for l in lines {
-            if text.len() > 0 { text.push("\n") }
-            for i in 0u64..l.len() {
-                if i > 0 { text.push(" ") }
-                text.push(l[i])
-                nw += 1
+        let lines: Vec<Vec<str>> = []
+        if reuse {
+            live_ms = st.live_ns / 1000000
+            streamed_ms = st.x.len() / 16
+            early = st.pieces
+            let from = st.x.len()
+            lines = e.stream_finish(mut d, pieces, mut st, x[from..x.len()], 4) catch {
+                GpuError { message: msg } => { st = Stream.new(); reply(ServeReply { ok: false, error: msg }); continue }
+            }
+            st = Stream.new()
+        } else {
+            st = Stream.new()
+            let rem = x.len() % FR
+            if rem != 0 { for _i in 0u64..FR - rem { x.push(0.0) } }
+            let vs = VadStream.new(x.len() / FR, von, voff)
+            e.vad.advance(mut vs, x, 1250)
+            e.vs = move vs
+            q1 = std.perf.now_ns()
+            lines = transcribe_pieces(mut e, mut d, pieces, x, 4) catch {
+                GpuError { message: msg } => { reply(ServeReply { ok: false, error: msg }); continue }
             }
         }
+        let (text, broken, nw) = serve_text(lines, para, e.lang.code)
         reply(ServeReply {
             text: text,
+            para: broken,
             lang: e.lang.code.clone(),
             audio_ms: audio_ms,
             vad_ms: (q1 - q0) / 1000000,
             enc_ms: e.enc_ns / 1000000,
             dec_ms: e.dec_ns / 1000000,
             total_ms: (std.perf.now_ns() - q0) / 1000000,
+            live_ms: live_ms,
+            streamed_ms: streamed_ms,
+            pieces: early,
             words: nw,
             device: device.clone(),
         })
     }
+}
+
+priv fn wait_until(due_ns: u64) needs { std.sys.Clock } {
+    let now = std.perf.now_ns()
+    if due_ns > now { std.time.sleep(std.time.nanos(due_ns - now)) }
+}
+
+priv fn joined(lines: [Vec<str>]) -> str {
+    let out = ""
+    for l in lines {
+        if out.len() > 0 { out.push("\n") }
+        out.push(std.text.join(l, " "))
+    }
+    out
+}
+
+/// stream MODEL.tzf FILE.wav --vad VAD [--lang CODE] [--chunk MS] [--fast] [--cpu]: a recording fed the
+/// way a dictation arrives, CHUNK ms (500) at a time at real-time pace (--fast: back to back), then how
+/// long the text takes after the end of the audio, against one file pass, and whether the texts match.
+priv fn cmd_stream(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, TzfError, GpuError, WavError, VadError } {
+    let force_cpu = false
+    let fast = false
+    let vadp = ""
+    let lang = ""
+    let chunk_ms: u64 = 500
+    let k: u64 = 3
+    while k < a.len() {
+        if a[k] == "--cpu" { force_cpu = true; k += 1; continue }
+        if a[k] == "--fast" { fast = true; k += 1; continue }
+        if a[k] == "--vad" && k + 1 < a.len() { vadp = a[k + 1].clone(); k += 2; continue }
+        if a[k] == "--lang" && k + 1 < a.len() { lang = a[k + 1].clone(); k += 2; continue }
+        if a[k] == "--chunk" && k + 1 < a.len() { chunk_ms = std.num.parse_u64(a[k + 1]) ?? 0; k += 2; continue }
+        std.sys.Stdio.eprintln("unknown option ${a[k]}")
+        return 2
+    }
+    if vadp.len() == 0 || chunk_ms == 0 { std.sys.Stdio.eprintln("stream needs --vad silero_vad.onnx and a --chunk above 0"); return 2 }
+    let (e, d, pieces, _langs, von, voff, device) = load_engine(a[1], vadp, lang, force_cpu)?
+    let x = read_wav(std.sys.Fs.read(a[2])?)?
+    let xb = x.clone()
+    let rem = xb.len() % FR
+    if rem != 0 { for _i in 0u64..FR - rem { xb.push(0.0) } }
+    let tb = std.perf.now_ns()
+    let vs = VadStream.new(xb.len() / FR, von, voff)
+    e.vad.advance(mut vs, xb, 1250)
+    e.vs = move vs
+    let batch = transcribe_pieces(mut e, mut d, pieces, xb, 4)?
+    let batch_ms = (std.perf.now_ns() - tb) / 1000000
+    let st = Stream.new()
+    e.vs = VadStream.new(0, von, voff)
+    let step = chunk_ms * 16
+    let t0 = std.perf.now_ns()
+    let at: u64 = 0
+    while at + step < x.len() {
+        if !fast { wait_until(t0 + (at + step) * 62500) }
+        e.stream_push(mut d, pieces, mut st, x[at..at + step], 4)?
+        at += step
+    }
+    if !fast { wait_until(t0 + x.len() * 62500) }
+    let tr = std.perf.now_ns()
+    let live_ms = st.live_ns / 1000000
+    let early = st.pieces
+    let streamed_ms = st.x.len() / 16
+    let got = e.stream_finish(mut d, pieces, mut st, x[at..x.len()], 4)?
+    let tail_ms = (std.perf.now_ns() - tr) / 1000000
+    let same = joined(batch) == joined(got)
+    std.sys.Stdio.write_out(std.bytes.of_str("audio ${x.len() / 16} ms, $chunk_ms ms chunks${if fast { " back to back" } else { " at real-time pace" }}, $device\nfile pass: $batch_ms ms after the end\nstreamed: $tail_ms ms after the end; $early of ${st.pieces} pieces decoded before it ($streamed_ms ms of audio, $live_ms ms of work)\nsame text: ${if same { "yes" } else { "no" }}\n"))?
+    if !same { std.sys.Stdio.write_out(std.bytes.of_str("--- file pass\n${joined(batch)}\n--- streamed\n${joined(got)}\n"))? }
+    if same { 0 } else { 1 }
 }
 
 /// serve, with its load failures as one JSON line so the app can show them.
@@ -941,7 +1120,7 @@ priv fn cmd_para(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Ta
 }
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine serve MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu]\n      keep the pack loaded; stdin lines `T FILE.wav`, `L CODE`, `Q`; one JSON line per reply\n  mochi-engine micprobe\n      open the default microphone, read about 2 s, print device, sample count, and peak\n  mochi-engine lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi]\n      language ID; --vad keeps speech only; --allow restricts to installed codes\n  mochi-engine para TINYPAR FILE.txt [--lang CODE] [--probs]\n      paragraph breaks; --probs prints space/newline/paragraph scores per line\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
+    std.sys.Stdio.eprintln("usage:\n  mochi-engine transcribe MODEL.tzf FILE.wav [--lang CODE] [--vad silero_vad.onnx] [--time] [--cpu] [--batch N]\n      16 kHz mono 16-bit WAV in, text out; --vad: cut at silences as tinyasr does (else every 20 s)\n      --lang: one pack language code (default: the pack's first language)\n      --time: stage timings on stderr; --cpu: encoder and decoder on the CPU; --batch: pieces per GPU pass (4)\n  mochi-engine live MODEL.tzf --vad silero_vad.onnx [--lang CODE] [--cpu] [--mic | FILE.wav] [--time]\n      live text: from the microphone (--mic, Ctrl-C ends), a WAV, or raw 16 kHz mono s16le on stdin\n  mochi-engine serve MODEL.tzf --vad silero_vad.onnx [--para tinypar.tpar] [--lang CODE] [--cpu]\n      keep the pack loaded; stdin lines `T FILE.wav`, `A OFFSET FILE.wav`, `F FILE.wav`, `C`, `L CODE`, `Q`; one JSON line per reply\n  mochi-engine stream MODEL.tzf FILE.wav --vad silero_vad.onnx [--lang CODE] [--chunk MS] [--fast] [--cpu]\n      a recording fed as a dictation, CHUNK ms at a time at real-time pace: time after its end against a file pass, and whether the texts match\n  mochi-engine micprobe\n      open the default microphone, read about 2 s, print device, sample count, and peak\n  mochi-engine lid TINYLID FILE.wav [--vad silero_vad.onnx] [--allow en,hi]\n      language ID; --vad keeps speech only; --allow restricts to installed codes\n  mochi-engine para TINYPAR FILE.txt [--lang CODE] [--probs]\n      paragraph breaks; --probs prints space/newline/paragraph scores per line\n  mochi-engine check MODEL.tzf FEATS.f32 [emu] [REF_ENC.f32]\n  mochi-engine check2 MODEL.tzf FEATS.f32\n  mochi-engine bench MODEL.tzf PIECES.bin [emu|B]\n  mochi-engine fbcheck FILE.wav PIECES.bin")
     2
 }
 
@@ -976,6 +1155,7 @@ pub fn main() -> u8 fails { std.sys.IoError, TzfError, GpuError, WavError, VadEr
                 "check2" => cmd_check2(a)?
                 "transcribe" => provide { std.tasks.PoolTasks } { run_transcribe(a) }
                 "serve" => provide { std.tasks.PoolTasks } { run_serve(a) }
+                "stream" => provide { std.tasks.PoolTasks } { cmd_stream(a)? }
                 "live" => provide { std.tasks.PoolTasks } { run_live(a) }
                 "lid" => provide { std.tasks.PoolTasks } { cmd_lid(a)? }
                 "para" => provide { std.tasks.PoolTasks } { cmd_para(a)? }

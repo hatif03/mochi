@@ -47,7 +47,8 @@ The first run is the setup. Pick your languages (each shows its size), watch the
 - **Writing without typing.** Email, chat, documents, code comments. Hold the key, say it, let go; Mochi pastes into the app you were in and puts your clipboard back.
 - **Privacy.** Audio never leaves the computer. The only network traffic is the one-time language download from Hugging Face.
 - **Many languages.** 38 TinyASR packs covering more than 100 language and script codes. Download only the ones you speak.
-- **Clean text.** Fillers go ("um", "uh"), spoken punctuation becomes punctuation ("period", "comma", "question mark"), plus lists, "scratch that" to drop what you just said, your dictionary and "say this, write that" replacements.
+- **Clean text.** Fillers go, spoken punctuation and "new line" work, "first … second …" becomes a numbered list, "at 2, actually 3" keeps the 3, and long dictations get paragraphs. Your dictionary and "say this, write that" replacements apply last. See [What you can say](#what-you-can-say).
+- **Long dictations.** Mochi transcribes each sentence as you finish it, so when you let go only the last one is left to do.
 - **Knowing what it saved you.** The home window counts words, time saved against typing, your speaking speed, and how long each dictation took from release to paste.
 
 <p align="center">
@@ -78,6 +79,8 @@ Measure your own machine (the record includes CPU, cores, RAM, GPU, OS, Blood an
 python scripts/bench.py            # writes bench/results/<date>-<machine>.md and .json
 ```
 
+**Long dictations.** Mochi transcribes while you talk, so after you let go it only has the last sentence left. Fed from a file at real-time pace on the laptop above (a simulation, not a live dictation), an 87.6 s clip was ready 28–36 ms after its end instead of 29–30 s for one pass, and a 60 s clip cut mid-word in 0.4–0.6 s instead of 17–21 s. A single 7 s sentence with no pause still takes its own pass (1.3–2.1 s), because nothing in it ends before you stop talking. The text is the same either way (L92–L93 in the ledger).
+
 On disk: the app and the engine take 6.6 MB, each language pack 36 to 48 MB, shared helpers 7 MB.
 
 **Time and money.** Mochi computes time saved per dictation as words × 60 / 52 WPM (the average typing speed across 168,000 people, Dhakal et al., CHI 2018) minus the time you spent speaking and waiting. Mochi is free with no word limit; for comparison, Wispr Flow lists Pro at $12 a month billed yearly and a free plan of 2,000 words a week on Mac and Windows ([pricing](https://wisprflow.ai/pricing), [plans](https://docs.wisprflow.ai/articles/9559327591-flow-plans-and-what-s-included), checked January 2027).
@@ -86,17 +89,39 @@ On disk: the app and the engine take 6.6 MB, each language pack 36 to 48 MB, sha
 
 | Action | Windows | Mac |
 | --- | --- | --- |
-| Dictate (hold, let go to paste) | `Ctrl` + `Win` | `Control` + `Option` |
-| Hands-free (the talk key again stops) | `Ctrl` + `Win` + `Space` | `Control` + `Option` + `Space` |
+| Dictate (hold, let go to paste) | `Caps Lock` | `fn` |
+| Hands-free (press again to stop) | `Ctrl` + `Win` + `Space` | `fn` + `Space` |
+| Hands-free, another way | double-tap the talk key, or click the Mochi bar | the same |
 | Cancel while listening | `Esc` | `Esc` |
 | Paste the last dictation again | `Alt` + `Shift` + `Z` | `Control` + `Command` + `V` |
 | Copy the last dictation | `Alt` + `Shift` + `X` | `Control` + `Command` + `C` |
-| One-key talk presets | Right `Ctrl`, `Caps Lock` | `fn`, Right `Command` |
+| Other talk keys (Settings) | `Ctrl` + `Win`, Right `Ctrl` | `Control` + `Option`, Right `Command` |
+
+These are Wispr Flow's defaults, so switching needs no relearning. Installs that finished setup on an older Mochi keep the key they had.
+
+**Always on.** Like Wispr Flow, Mochi stays out of the way but never goes away. A small bar rests at the bottom of the screen: point at it to see the key, click it to dictate hands-free, right-click it for the menu. The tray icon (the menu bar on a Mac) opens Mochi, copies the last transcript, hides the bar for an hour or quits. Closing the window only hides it, and at sign-in Mochi starts with just the bar and the icon. A soft tone marks when listening starts and stops. The bar, the tone and starting at sign-in can each be turned off in Settings.
+
+## What you can say
+
+| Say | Mochi writes |
+| --- | --- |
+| "um", "uh", an aside like "you know," | nothing |
+| "period", "comma", "question mark", "colon" | `.` `,` `?` `:` in place of the mark the model chose |
+| "new line", "next line", "line break" | a line break |
+| "new paragraph", "skip a line" | a blank line |
+| "Here's my list. First, eggs. Second, milk." (or "one, two", or "1. 2.") | "Here's my list:" and one numbered line per item |
+| "coffee at 2, actually 3" · "to Tuesday. No, Wednesday." | "coffee at 3" · "to Wednesday." |
+| "… scratch that …" | drops the sentence before it |
+| a long dictation | paragraph breaks where the topic turns ([tinypar](https://github.com/dkaraush/tinyasr)) |
+| a short message in Slack, Teams, Discord, WhatsApp, Telegram or Signal | no full stop at the end |
+
+Wispr Flow does this with a language model on its servers. Mochi uses local rules for the cases Flow's docs describe. Each rule has a guard, so words used as themselves stay: "a new line of credit", "a period of time", "this is actually good", "the first time we met". Settings → Paste exactly what I said turns all of it off.
 
 ## Privacy
 
 - **During setup:** the language packs you pick download from Hugging Face. Nothing is uploaded.
-- **While you dictate:** the microphone is on only while Mochi is listening. Each clip is written to Mochi's folder for the engine and deleted once it is transcribed; a clip left behind by a crash is deleted at the next start.
+- **Checked when Mochi is built:** the code that runs the window, the talk key, the microphone, transcription and paste has no network access in its Blood effect rows, so a network call there does not compile. The engine has no dependencies and links no network library. [scripts/check-offline.sh](scripts/check-offline.sh) checks both on every change in CI. Only the download commands (`mochi fetch`, `mochi helpers`) can use the network.
+- **While you dictate:** the microphone is on only while Mochi is listening. While you talk, each new half second is written to Mochi's folder for the engine and deleted once it has read it; the whole clip goes the same way after you let go. A clip left behind by a crash is deleted at the next start.
 - **Pasting:** the text Mochi puts on the clipboard to paste is marked so Windows clipboard history, cloud clipboard sync and Mac clipboard managers skip it, and your clipboard is put back afterwards.
 - **Ever:** no account, no analytics, no telemetry. History, dictionary and settings are plain JSON files in Mochi's `models` folder (Settings → Privacy and data → Show in Explorer). Keep history off, for 1, 7 or 30 days, or forever; search it and delete single entries or all of it. If a file can't be read (say, after editing it by hand), Mochi keeps a copy named `*.unreadable` instead of overwriting it. Uninstalling removes the folder.
 
@@ -136,7 +161,7 @@ Tags `v*` build and publish every download ([release workflow](.github/workflows
 
 ## How it works
 
-Talk key → microphone (WASAPI on Windows, AVAudioEngine on a Mac) → 16 kHz clip → a resident `mochi-engine serve` process (Silero VAD, then the TinyASR encoder and decoder; Metal on Apple Silicon) → local rewrite → paste → clipboard restored. The app and the engine are both Blood; the app keeps one engine alive and sends it one line per clip. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RUNTIME.md](docs/RUNTIME.md).
+Talk key → microphone (WASAPI on Windows, AVAudioEngine on a Mac) → 16 kHz audio → a resident `mochi-engine serve` process (Silero VAD, then the TinyASR encoder and decoder; Metal on Apple Silicon) → tinypar paragraphs → local rewrite → paste → clipboard restored. The app and the engine are both Blood; the app keeps one engine alive and talks to it one line per request. While you talk it sends each new half second (`A OFFSET FILE.wav`), and the engine transcribes every stretch of speech that has ended at a pause. On release the whole clip follows (`F FILE.wav`): the engine checks that it starts with the audio it already has and transcribes only the rest, so the text is the same as one pass over the clip. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RUNTIME.md](docs/RUNTIME.md).
 
 ## Docs
 

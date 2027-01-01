@@ -12,8 +12,13 @@ pub enum Page { Welcome, Languages, Download, Mic, Keys, Try, Done, Home, Histor
 @derive(Copy, Eq)
 pub enum BarPhase { Hidden, Listening, Working, Done, Error }
 
-pub const BAR_W: f32 = 212.0
+pub const BAR_W: f32 = 240.0
 pub const BAR_H: f32 = 44.0
+/// The bar at rest between dictations: a small pill that opens up under the pointer.
+pub const REST_W: f32 = 60.0
+pub const REST_H: f32 = 16.0
+/// Space between the bar's bottom edge and the taskbar or Dock.
+pub const BAR_GAP: f32 = 14.0
 
 /// Hands-free stops on its own after six minutes of audio.
 pub const MAX_SAMPLES: u64 = 5760000
@@ -46,6 +51,12 @@ pub enum Msg {
     Finish
     HideMain
     Quit
+    BarClick
+    BarStop
+    BarCancel
+    BarMenu
+    ToggleBar
+    ToggleSounds
 }
 
 /// The two child processes: the resident engine and a running download. Child handles are
@@ -95,6 +106,8 @@ pub struct AppState {
     pub holding: bool = false
     pub hands_free: bool = false
     pub samples: Vec<f32> = []
+    /// Samples of this dictation already handed to the engine while it was spoken.
+    pub sent: u64 = 0
     pub level: f32 = 0.0
     pub levels: Vec<f32> = []
     pub mic_on: bool = false
@@ -133,6 +146,12 @@ pub struct AppState {
     pub mic_denied: bool = false
     /// Dictations in a row that came back empty: after two, Home suggests checking the input.
     pub silent_runs: u64 = 0
+    /// The pointer is over the bar, as its last frame saw it.
+    pub bar_hover: bool = false
+    /// The resting bar is hidden until this wall-clock time, in ms (the tray's "for 1 hour").
+    pub bar_snooze_ms: i64 = 0
+    /// What the tray menu last heard about the bar.
+    pub tray_hidden: bool = false
 }
 
 // ---- platform words ----------------------------------------------------------------------
@@ -155,12 +174,31 @@ pub fn preset_names(windows: bool) -> Vec<str> {
     ["Control + Option", "fn (Globe)", "Right Command"]
 }
 
+/// The order the talk keys are offered in: Wispr Flow's default for the platform first.
+pub fn preset_order(windows: bool) -> Vec<u64> { if windows { [2, 0, 1] } else { [1, 0, 2] } }
+
+pub fn wispr_note(windows: bool) -> str {
+    if windows { return "Coming from Wispr Flow? Same keys: hold Caps Lock, Ctrl + Win + Space for hands-free, Alt + Shift + Z to paste the last one again." }
+    "Coming from Wispr Flow? Same keys: hold fn, fn + Space for hands-free."
+}
+
+pub fn always_note(windows: bool) -> str {
+    let place = if windows { "the tray, by the clock" } else { "the menu bar" }
+    "Closing the window keeps Mochi in $place, so your talk key keeps working. After Quit, the talk key does nothing until you open Mochi again."
+}
+
 /// (keys, what they do) for the cheat sheet.
 pub fn shortcut_rows(windows: bool, preset: u64) -> Vec<(str, str)> {
     let talk = talk_label(windows, preset)
     let rows: Vec<(str, str)> = []
     rows.push(("Hold $talk", "Dictate while held; let go to paste"))
-    rows.push(("$talk + Space", "Hands-free: keeps listening; press $talk again to stop"))
+    if windows {
+        rows.push(("Ctrl + Win + Space", "Hands-free: keeps listening until you press it again"))
+    } else {
+        rows.push(("$talk + Space", "Hands-free: keeps listening; press $talk to stop"))
+    }
+    rows.push(("Double-tap $talk", "Hands-free too; press $talk to stop"))
+    rows.push(("Click the Mochi bar", "Hands-free; the bar's stop button ends it"))
     rows.push(("Esc", "Cancel while listening"))
     if windows {
         rows.push(("Alt + Shift + Z", "Paste the last dictation again"))
@@ -241,6 +279,8 @@ pub fn app_from_disk(dir: str) -> AppState needs { HostIo, std.sys.Fs, std.sys.E
     }
     s.dict = dict
     s.setup = doc
+    // A new install gets Wispr Flow's key for the platform until the user picks one.
+    if !s.setup.onboarded && !s.setup.preset_chosen { s.setup.preset = default_preset(s.windows) }
     if onboarding { s.autostart = true }
     // A crash can leave a recording behind; nothing should outlive the engine reading it.
     remove_clips(dir)
@@ -253,6 +293,25 @@ priv fn save(mut s: AppState) needs { std.sys.Fs } {
 }
 
 // ---- bar and feedback --------------------------------------------------------------------
+
+/// The resting bar is off (Settings) or hidden for the hour (tray or bar menu).
+pub fn bar_hidden(s: AppState) -> bool { !s.setup.show_bar || s.bar_snooze_ms > s.now_ms }
+
+/// The bar's size: open while something happens or the pointer is on it, a small pill at rest.
+pub fn bar_size(s: AppState) -> ui.Size {
+    if s.bar != BarPhase.Hidden || s.bar_hover { ui.Size.new(BAR_W, BAR_H) } else { ui.Size.new(REST_W, REST_H) }
+}
+
+/// Tray or bar menu: hide the bar for an hour, or bring it back.
+priv fn toggle_bar(mut s: AppState) needs { std.sys.Fs, std.sys.Clock } {
+    s.now_ms = std.time.wall_ns() / 1000000
+    if bar_hidden(s) {
+        s.bar_snooze_ms = 0
+        if !s.setup.show_bar { s.setup.show_bar = true; save(mut s) }
+    } else {
+        s.bar_snooze_ms = s.now_ms + 3600000
+    }
+}
 
 priv fn flash(mut s: AppState, phase: BarPhase, text: str) {
     s.bar = phase
@@ -296,11 +355,23 @@ priv fn start_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs
     s.holding = true
     s.hands_free = false
     s.samples.clear()
+    s.sent = 0
     s.levels.clear()
     s.level = 0.0
     s.rec_app = foreground_app()
     s.bar = BarPhase.Listening
     s.bar_text = ""
+    if s.setup.sounds { play_cue(true) }
+}
+
+/// A click on the bar starts hands-free, as in Wispr Flow: the talk key, the hands-free shortcut
+/// or the bar's stop button ends it, and Esc cancels it.
+priv fn start_hands_free(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    start_listening(mut s, mut k)
+    if s.holding {
+        s.hands_free = true
+        hook_lock()
+    }
 }
 
 priv fn feed_mic(mut s: AppState) needs { HostIo } {
@@ -321,6 +392,20 @@ priv fn feed_mic(mut s: AppState) needs { HostIo } {
     }
 }
 
+/// While a dictation is spoken, hand the engine each new half second. It transcribes each sentence
+/// as it ends, so release leaves only the last one. One request at a time; once the engine refuses
+/// a chunk (or restarts), release sends the whole recording instead.
+priv fn stream_more(mut s: AppState, mut k: Kids) needs { std.sys.Fs, std.sys.Process } {
+    if !s.eng.alive || !s.eng.ready || s.eng.busy() { return }
+    if s.sent > 0 && !s.eng.streaming { return }
+    let n = s.samples.len()
+    if n < s.sent + 8000 { return }
+    let wav = std.path.join(s.models, "dictate-a.wav")
+    let ok = true
+    write_wav16(wav, s.samples.view_of()[s.sent..n]) catch { std.sys.IoError { .. } => { ok = false } }
+    if ok && engine_add(mut s.eng, mut k.eng, s.sent, wav) { s.sent = n }
+}
+
 priv fn stop_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
     feed_mic(mut s)
     mic_stop()
@@ -329,9 +414,11 @@ priv fn stop_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs,
     s.hands_free = false
     if s.samples.len() < 4800 {
         s.samples.clear()
+        engine_cancel(mut s.eng, mut k.eng)
         s.bar = BarPhase.Hidden
         return
     }
+    if s.setup.sounds { play_cue(false) }
     let wav = std.path.join(s.models, "dictate-${s.wav_seq % 4}.wav")
     s.wav_seq += 1
     let wrote = true
@@ -340,7 +427,8 @@ priv fn stop_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs,
     if !wrote { return }
     s.release_ns = std.perf.now_ns()
     ensure_engine(mut s, mut k)
-    if !engine_transcribe(mut s.eng, mut k.eng, wav) {
+    let sent = if s.eng.streaming { engine_finish(mut s.eng, mut k.eng, wav) } else { engine_transcribe(mut s.eng, mut k.eng, wav) }
+    if !sent {
         flash(mut s, BarPhase.Error, if s.eng.error.len() > 0 { s.eng.error.clone() } else { "The engine is not running" })
         return
     }
@@ -348,42 +436,35 @@ priv fn stop_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs,
     s.bar_text = ""
 }
 
-priv fn cancel_listening(mut s: AppState, say: bool) needs { HostIo } {
+priv fn cancel_listening(mut s: AppState, mut k: Kids, say: bool) needs { HostIo, std.sys.Process } {
     mic_stop()
     s.holding = false
     s.hands_free = false
     s.samples.clear()
+    engine_cancel(mut s.eng, mut k.eng)
     if say { flash(mut s, BarPhase.Error, "Cancelled") } else { s.bar = BarPhase.Hidden }
 }
 
 /// Deletes the recordings: each exists only until the engine has read it.
 priv fn remove_clips(dir: str) needs { std.sys.Fs } {
-    for i in 0u64..4 {
-        let p = std.path.join(dir, "dictate-$i.wav")
-        if std.sys.Fs.exists(p) ?? false {
-            std.sys.Fs.remove(p) catch { std.sys.IoError { .. } => () }
-        }
-    }
+    for name in ["dictate-0.wav", "dictate-1.wav", "dictate-2.wav", "dictate-3.wav", "dictate-a.wav"] { forget(std.path.join(dir, name)) }
 }
 
-/// Once no clip is waiting for the engine, delete the recordings, so audio never piles up on disk.
+/// Once no audio is waiting for the engine, delete the recordings, so audio never piles up on disk.
 priv fn clear_clips(s: AppState) needs { std.sys.Fs } {
-    if s.eng.queue.contains("T") { return }
+    if s.eng.queue.contains("T") || s.eng.queue.contains("F") || s.eng.queue.contains("A") { return }
     remove_clips(s.models)
 }
 
-priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std.sys.Clock } {
     clear_clips(s)
     if !r.ok {
         flash(mut s, BarPhase.Error, if r.error.len() > 0 { r.error.clone() } else { "Transcription failed" })
         return
     }
-    let raw = r.text.trim().clone()
-    let lang = s.setup.default_lang.clone()
-    let done = finish_text(s.models, raw, lang, s.setup.literal) catch {
-        HostError { .. } => RewriteOut { raw: raw.clone(), text: raw.clone() }
-        std.sys.IoError { .. } => RewriteOut { raw: raw.clone(), text: raw.clone() }
-    }
+    let done = finish_text(s.models, r, s.setup.literal)
+    // Chat apps get chat punctuation, as in Wispr Flow: no full stop after a one-line message.
+    if !s.setup.literal && !s.onboarding && is_chat_app(s.rec_app) { done.text = chat_tone(done.text) }
     if done.text.len() == 0 {
         s.silent_runs += 1
         flash(mut s, BarPhase.Error, "Heard no speech")
@@ -412,8 +493,8 @@ priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std
     let item = HistoryItem {
         ts: std.time.wall_ns() / 1000000,
         app: s.rec_app.clone(),
-        lang: lang.clone(),
-        raw: done.raw.clone(),
+        lang: s.setup.default_lang.clone(),
+        raw: done.raw,
         text: done.text.clone(),
         words: count_words(done.text),
         audio_ms: r.audio_ms,
@@ -459,7 +540,11 @@ priv fn copy_last(mut s: AppState) needs { HostIo } {
     flash(mut s, BarPhase.Done, "Copied")
 }
 
-priv fn on_key(mut s: AppState, mut k: Kids, ev: i32) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn on_key(mut s: AppState, mut k: Kids, ev: i32) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    // The tray menu works on every page.
+    if ev == 9 { s.main_visible = true; return }
+    if ev == 10 { s.quit = true; return }
+    if ev == 11 { toggle_bar(mut s); return }
     if s.onboarding && s.page == Page.Keys {
         if ev == 1 { s.keys_ok = true; s.key_down = true }
         if ev == 2 || ev == 3 || ev == 8 { s.key_down = false }
@@ -476,7 +561,7 @@ priv fn on_key(mut s: AppState, mut k: Kids, ev: i32) needs { HostIo, std.sys.Fs
     } else if ev == 2 {
         if s.holding { stop_listening(mut s, mut k) }
     } else if ev == 3 || ev == 8 {
-        if s.holding { cancel_listening(mut s, ev == 3) }
+        if s.holding { cancel_listening(mut s, mut k, ev == 3) }
     } else if ev == 6 {
         if s.holding { s.hands_free = true }
     } else if ev == 5 {
@@ -653,7 +738,13 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
                 if ev == 0 || ev == 4 { break }
                 on_key(mut s, mut k, ev)
             }
+            let hidden = bar_hidden(s)
+            if hidden != s.tray_hidden {
+                s.tray_hidden = hidden
+                tray_state(hidden)
+            }
             if s.holding || s.mic_on { feed_mic(mut s) }
+            if s.holding { stream_more(mut s, mut k) }
             if s.holding && s.samples.len() > MAX_SAMPLES {
                 hook_reset()
                 stop_listening(mut s, mut k)
@@ -733,6 +824,7 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
         }
         Msg.Preset { n } => {
             s.setup.preset = n
+            s.setup.preset_chosen = true
             hook_config(n)
             save(mut s)
         }
@@ -811,6 +903,25 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
         Msg.Finish => { finish_onboarding(mut s, mut k) }
         Msg.HideMain => { s.main_visible = false }
         Msg.Quit => { s.quit = true }
+        Msg.BarClick => {
+            if s.holding {
+                if s.hands_free { hook_reset(); stop_listening(mut s, mut k) }
+            } else if s.bar != BarPhase.Working && (!s.onboarding || s.page == Page.Try) {
+                start_hands_free(mut s, mut k)
+            }
+        }
+        Msg.BarStop => { if s.holding { hook_reset(); stop_listening(mut s, mut k) } }
+        Msg.BarCancel => { if s.holding { hook_reset(); cancel_listening(mut s, mut k, true) } }
+        Msg.BarMenu => { tray_menu() }
+        Msg.ToggleBar => {
+            s.setup.show_bar = !s.setup.show_bar
+            if s.setup.show_bar { s.bar_snooze_ms = 0 }
+            save(mut s)
+        }
+        Msg.ToggleSounds => {
+            s.setup.sounds = !s.setup.sounds
+            save(mut s)
+        }
     }
     let _ = cmds
 }
@@ -956,6 +1067,29 @@ priv fn paint_levels(mut c: ui.canvas.Ctx, levels: Vec<f32>, w: f32, h: f32, n: 
         let x = step * (i.to_f32() + 0.5)
         c.line(ui.canvas.Pt.new(x, h * 0.5 - half), ui.canvas.Pt.new(x, h * 0.5 + half), st)
     }
+}
+
+/// The bar's stop button: a dot with a square in it.
+priv fn paint_stop(mut c: ui.canvas.Ctx, sz: f32, dot: ui.Color, ink: ui.Color) {
+    let m = sz * 0.5
+    c.line(ui.canvas.Pt.new(m, m), ui.canvas.Pt.new(m + 0.01, m), ui.canvas.StrokeStyle { width: sz - 2.0, ink: dot, caps: ui.CAP_ROUND })
+    let a = sz * 0.36
+    let b = sz * 0.64
+    let p0 = ui.canvas.Pt.new(a, a)
+    let p2 = ui.canvas.Pt.new(b, b)
+    c.tri_solid(p0, ui.canvas.Pt.new(b, a), p2, ink, ui.engine.TRI_SHARP_CA)
+    c.tri_solid(p0, p2, ui.canvas.Pt.new(a, b), ink, ui.engine.TRI_SHARP_AB)
+}
+
+/// The bar's cancel button: a dot with an x in it.
+priv fn paint_cancel(mut c: ui.canvas.Ctx, sz: f32, dot: ui.Color, ink: ui.Color) {
+    let m = sz * 0.5
+    c.line(ui.canvas.Pt.new(m, m), ui.canvas.Pt.new(m + 0.01, m), ui.canvas.StrokeStyle { width: sz - 2.0, ink: dot, caps: ui.CAP_ROUND })
+    let st = ui.canvas.StrokeStyle { width: 2.0, ink: ink, caps: ui.CAP_ROUND }
+    let a = sz * 0.36
+    let b = sz * 0.64
+    c.line(ui.canvas.Pt.new(a, a), ui.canvas.Pt.new(b, b), st)
+    c.line(ui.canvas.Pt.new(b, a), ui.canvas.Pt.new(a, b), st)
 }
 
 priv fn paint_dots(mut c: ui.canvas.Ctx, t_ns: u64, w: f32, h: f32, ink: ui.Color) {
@@ -1176,13 +1310,23 @@ priv fn draw_mic(s: AppState, mut v: ui.View<Msg>) {
     nav_row(mut v, .Some(Page.Languages), if s.mic_heard { "Sounds good" } else { "Skip for now" }, Msg.Go { page: Page.Keys })
 }
 
+/// The talk key choices, Wispr Flow's default first.
+priv fn preset_row(s: AppState, mut v: ui.View<Msg>) {
+    let small = v.style(small_btn_style())
+    let on = v.style(btn_style())
+    let names = preset_names(s.windows)
+    v.row("presets", ui.Box.row(8.0)) { mut v =>
+        for i in preset_order(s.windows) {
+            v.button_styled("p$i", names[i], if s.setup.preset == i { on } else { small }, Msg.Preset { n: i })
+        }
+    }
+}
+
 priv fn draw_keys(s: AppState, mut v: ui.View<Msg>) {
     let title = v.style(title_style())
     let lead = v.style(lead_style())
     let mute = v.style(mute_style())
     let card = v.style(card_style())
-    let small = v.style(small_btn_style())
-    let on = v.style(btn_style())
     v.text("t", "Your talk key", title)
     v.text_box("l", "Hold ${talk_label(s.windows, s.setup.preset)} now. Mochi listens while you hold it and types when you let go.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     v.col("keys", ui.Box.col(12.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug).with_align(ui.Align.Center)) { mut v =>
@@ -1190,12 +1334,8 @@ priv fn draw_keys(s: AppState, mut v: ui.View<Msg>) {
         v.text("state", if s.key_down { "Holding. Let go when you're done talking." } else if s.keys_ok { "Got it. That's your talk key." } else { "Waiting for the keys..." }, mute)
     }
     v.text("pre", "Prefer another key?", mute)
-    v.row("presets", ui.Box.row(8.0)) { mut v =>
-        let names = preset_names(s.windows)
-        for i in 0u64..names.len() {
-            v.button_styled("p$i", names[i], if s.setup.preset == i { on } else { small }, Msg.Preset { n: i })
-        }
-    }
+    preset_row(s, mut v)
+    v.text_box("wf", wispr_note(s.windows), ui.Sizing.Fill, ui.Sizing.Hug, mute)
     if !s.windows && s.setup.preset == 1 {
         v.text_box("fn", "For fn, set System Settings > Keyboard > \"Press Globe key to\" to Do Nothing.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
     }
@@ -1252,7 +1392,7 @@ priv fn draw_done(s: AppState, mut v: ui.View<Msg>) {
     let title = v.style(title_style())
     let lead = v.style(lead_style())
     v.text("t", "You're set", title)
-    v.text_box("l", "Mochi keeps running in the background. Close this window any time; your talk key keeps working.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.text_box("l", "Mochi stays on, like Wispr Flow: the bar waits at the bottom of your screen (click it to dictate hands-free) and the Mochi icon in the ${if s.windows { "tray" } else { "menu bar" }} opens this window. Close it any time; your talk key keeps working.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     draw_shortcuts(s, mut v)
     ui.kit.switch(mut v, "auto", if s.windows { "Start Mochi when I sign in" } else { "Start Mochi when I log in" }, s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
     nav_row(mut v, .Some(Page.Try), "Open Mochi", Msg.Finish)
@@ -1309,7 +1449,6 @@ priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
         }
         v.text_box("hint", "Hold ${talk_label(s.windows, s.setup.preset)} in any app.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
         v.button_box("hide", "Hide window", ui.Sizing.Fill, ui.Sizing.Hug, link, Msg.HideMain)
-        v.button_box("quit", "Quit Mochi", ui.Sizing.Fill, ui.Sizing.Hug, link, Msg.Quit)
     }
 }
 
@@ -1504,23 +1643,25 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
     let body = v.style(body_style())
     let card = v.style(card_style())
     let small = v.style(small_btn_style())
-    let on = v.style(btn_style())
     v.text("t", "Settings", title)
     if s.status.len() > 0 { v.text("st", s.status, mute) }
     v.col("keys", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Talk key", head)
-        v.row("presets", ui.Box.row(8.0)) { mut v =>
-            let names = preset_names(s.windows)
-            for i in 0u64..names.len() {
-                v.button_styled("p$i", names[i], if s.setup.preset == i { on } else { small }, Msg.Preset { n: i })
-            }
-        }
+        preset_row(s, mut v)
+        v.text_box("wf", wispr_note(s.windows), ui.Sizing.Fill, ui.Sizing.Hug, faint)
         draw_shortcuts(s, mut v)
     }
     v.col("write", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Writing", head)
         ui.kit.switch(mut v, "lit", "Paste exactly what I said (skip cleanup)", s.setup.literal, Msg.ToggleLiteral, ui.tokens.Theme.Light)
+    }
+    v.col("always", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Always on", head)
+        ui.kit.switch(mut v, "bar", "Show the Mochi bar at all times", s.setup.show_bar, Msg.ToggleBar, ui.tokens.Theme.Light)
+        ui.kit.switch(mut v, "snd", "Play a sound when listening starts and stops", s.setup.sounds, Msg.ToggleSounds, ui.tokens.Theme.Light)
         ui.kit.switch(mut v, "auto", if s.windows { "Start Mochi when I sign in" } else { "Start Mochi when I log in" }, s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
+        v.text_box("n", always_note(s.windows), ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        v.button_styled("quit", "Quit Mochi", small, Msg.Quit)
     }
     v.col("privacy", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Privacy and data", head)
@@ -1577,15 +1718,35 @@ pub fn main_draw(s: AppState, mut v: ui.View<Msg>) {
 }
 
 pub fn bar_draw(s: AppState, mut v: ui.View<Msg>) {
+    // Reading hover redraws the bar when the pointer comes and goes; the loop then resizes it.
+    let _ = v.hovered()
+    if v.width() < BAR_W - 1.0 {
+        let rest = v.style(bar_rest_style())
+        v.row("bar", ui.Box.row(0.0).with_style(rest).with_size(ui.Sizing.Fill, ui.Sizing.Fill).with_align(ui.Align.Center)) { mut v =>
+            v.on_click(Msg.BarClick)
+            v.on_right_click(Msg.BarMenu)
+            v.canvas("lv", ui.Size.new(REST_W - 22.0, REST_H - 6.0), |mut c, _| { paint_levels(mut c, [], REST_W - 22.0, REST_H - 6.0, 7, rice_soft(), 2.0) })
+        }
+        return
+    }
     let bar = v.style(bar_style())
     let txt = v.style(bar_text_style())
     v.row("bar", ui.Box.row(10.0).with_style(bar).with_size(ui.Sizing.Fill, ui.Sizing.Fill).with_align(ui.Align.Center)) { mut v =>
+        v.on_click(Msg.BarClick)
+        v.on_right_click(Msg.BarMenu)
         let lively = s.bar == BarPhase.Listening
         v.canvas("m", ui.Size.new(30.0, 30.0), |mut c, t| { paint_mascot(mut c, t.ns, 0.0, 0.0, 30.0, rice(), blush(), ink(), lively) })
         if s.bar == BarPhase.Listening {
             let lv = s.levels.clone()
-            v.canvas("lv", ui.Size.new(104.0, 30.0), |mut c, _| { paint_levels(mut c, lv, 104.0, 30.0, 12, rice(), 4.0) })
-            v.text("hf", if s.hands_free { "Hands-free" } else { "" }, txt)
+            v.canvas("lv", ui.Size.new(96.0, 30.0), |mut c, _| { paint_levels(mut c, lv, 96.0, 30.0, 12, rice(), 4.0) })
+            if s.hands_free {
+                v.canvas("x", ui.Size.new(24.0, 24.0), |mut c, _| { paint_cancel(mut c, 24.0, ink_soft(), rice()) })
+                v.on_click(Msg.BarCancel)
+                v.canvas("stop", ui.Size.new(24.0, 24.0), |mut c, _| { paint_stop(mut c, 24.0, blush(), rice()) })
+                v.on_click(Msg.BarStop)
+            }
+        } else if s.bar == BarPhase.Hidden {
+            v.text_box("t", "Click or hold ${talk_label(s.windows, s.setup.preset)}", ui.Sizing.Fill, ui.Sizing.Hug, txt)
         } else if s.bar == BarPhase.Working {
             v.canvas("w", ui.Size.new(104.0, 30.0), |mut c, t| { paint_dots(mut c, t.ns, 104.0, 30.0, rice()) })
         } else {
@@ -1608,30 +1769,33 @@ priv fn main_spec(visible: bool) -> ui.app.WindowSpec {
     }
 }
 
-priv fn bar_spec(at: ui.app.Point, visible: bool) -> ui.app.WindowSpec {
+/// The bar never takes focus (OverlayHud windows do not activate), so a click on it leaves the
+/// caret where the text will go.
+priv fn bar_spec(at: ui.app.Point, size: ui.Size, visible: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.OverlayHud {
-            size: ui.Size.new(BAR_W, BAR_H),
+            size: size,
             origin: .Some(at),
-            ignores_mouse: true,
+            ignores_mouse: false,
             visible: visible,
         },
         theme: ui.tokens.Theme.Dark,
     }
 }
 
-/// Bottom center of the display under the pointer, just above the taskbar or Dock.
-priv fn bar_origin(dm: ui.DisplayMetrics) -> ui.app.Point {
+/// Bottom center of the display under the pointer, just above the taskbar or Dock. The bottom
+/// edge stays put whatever the size, so the bar opens upward around the pointer.
+priv fn bar_origin(dm: ui.DisplayMetrics, size: ui.Size) -> ui.app.Point {
     let vis = std.simd.f32x4.to_array(dm.visible)
-    let x = vis[0] + (vis[2] - BAR_W) * 0.5
+    let x = vis[0] + (vis[2] - size.w) * 0.5
     let top_left = (dm.flags & ui.DISPLAY_TOP_LEFT_ORIGIN) != 0u32
-    let y = if top_left { vis[1] + vis[3] - BAR_H - 28.0 } else { vis[1] + 28.0 }
+    let y = if top_left { vis[1] + vis[3] - size.h - BAR_GAP } else { vis[1] + BAR_GAP }
     ui.app.Point.new(x, y)
 }
 
-priv fn app_loop(dir: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+priv fn app_loop(dir: str, background: bool) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
     let k = Kids { eng: .None, dl: .None }
-    let code = app_run(dir, mut k)
+    let code = app_run(dir, background, mut k)
     kids_close(move k)
     code
 }
@@ -1647,33 +1811,47 @@ priv fn tick_ms(s: AppState) -> i64 {
     if live || setup || loading { 20 } else { 50 }
 }
 
-priv fn app_run(dir: str, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+/// `background`: started at sign-in, so only the bar and the tray icon come up, as in Wispr Flow.
+priv fn app_run(dir: str, background: bool, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
     hook_start() catch { HostError { .. } => () }
     defer hook_stop()
+    tray_start()
+    defer tray_stop()
     let s = app_from_disk(dir)
+    s.now_ms = std.time.wall_ns() / 1000000
+    if background && !s.onboarding { s.main_visible = false }
     clear_clips(s)
     hook_config(s.setup.preset)
-    if !s.onboarding { ensure_engine(mut s, mut k) }
+    if !s.onboarding {
+        ensure_engine(mut s, mut k)
+        autostart_upgrade()
+    }
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     r.set_quit_policy(ui.app.QuitPolicy.Explicit)
     let at = ui.app.Point.new(200.0, 200.0)
-    let placed = false
+    let dm: Option<ui.DisplayMetrics> = .None
+    let dm_tick: u64 = 0
+    let was_idle = true
     let opened = false
     while !r.should_exit() {
         if s.quit { break }
-        let showing = s.bar != BarPhase.Hidden
-        if showing && !placed {
-            let dm: Option<ui.DisplayMetrics> = .None
+        let idle = s.bar == BarPhase.Hidden
+        // After setup the bar rests on screen between dictations, unless it is off or snoozed.
+        let showing = !idle || (!s.onboarding && !bar_hidden(s))
+        if !showing { s.bar_hover = false }
+        // Follow the pointer to its display: when a dictation starts and, at rest, about once a second.
+        if showing && (dm is .None || (was_idle && !idle) || (idle && !s.bar_hover && s.ticks >= dm_tick + 20)) {
             r.with_window(Win.Bar) { mut w => dm = w.display_at_pointer() }
-            if dm is .Some(m) { at = bar_origin(m) }
-            placed = true
+            dm_tick = s.ticks
         }
-        if !showing { placed = false }
+        was_idle = idle
+        let size = bar_size(s)
+        if dm is .Some(m) { at = bar_origin(m, size) }
         r.sh.clear()
         r.sh.window_with(Win.Main, "Mochi", main_spec(s.main_visible))
         r.sh.on_close(if s.onboarding { Msg.Quit } else { Msg.HideMain })
-        r.sh.window_with(Win.Bar, "Mochi", bar_spec(at, showing && placed))
+        r.sh.window_with(Win.Bar, "Mochi", bar_spec(at, size, showing && dm.is_some()))
         r.sh.every("tick", std.time.millis(tick_ms(s)), Msg.Tick)
         r.reconcile_windows()
         if !opened {
@@ -1700,7 +1878,12 @@ priv fn app_run(dir: str, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys
                     let leased = r.take_slot(slot)
                     if move leased is .Some(lw) {
                         defer r.restore_slot(slot, move lw)
-                        if id == Win.Bar { bar_draw(s, mut lw.session.scene.draft) } else { main_draw(s, mut lw.session.scene.draft) }
+                        if id == Win.Bar {
+                            s.bar_hover = !lw.session.scene.hovered().is_none()
+                            bar_draw(s, mut lw.session.scene.draft)
+                        } else {
+                            main_draw(s, mut lw.session.scene.draft)
+                        }
                     }
                     pump = r.after_draw()
                 }
@@ -1720,7 +1903,7 @@ priv fn app_run(dir: str, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys
 }
 
 /// One Mochi at a time: a second launch asks the first to show its window, then exits.
-pub fn run_app() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+pub fn run_app(background: bool) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
     let dir = models_dir() ?? "models"
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => () }
     let got = try std.sys.Fs.try_lock_path(std.path.join(dir, "mochi.lock"))
@@ -1728,17 +1911,20 @@ pub fn run_app() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process,
         .Ok(lk) => {
             match move lk {
                 .Some(held) => {
-                    let code = app_loop(dir)
+                    let code = app_loop(dir, background)
                     std.sys.Fs.Lock.release(move held)
                     code
                 }
                 .None => {
-                    std.sys.Fs.write_atomic(std.path.join(dir, "mochi-show"), std.bytes.of_str("show").view_of()) catch { std.sys.IoError { .. } => () }
+                    // Started at sign-in while already running: nothing to show.
+                    if !background {
+                        std.sys.Fs.write_atomic(std.path.join(dir, "mochi-show"), std.bytes.of_str("show").view_of()) catch { std.sys.IoError { .. } => () }
+                    }
                     0u8
                 }
             }
         }
-        .Err(_) => app_loop(dir)
+        .Err(_) => app_loop(dir, background)
     }
 }
 
@@ -1746,7 +1932,26 @@ test "talk keys per platform" {
     assert talk_label(true, 0) == "Ctrl + Win"
     assert talk_label(false, 0) == "Control + Option"
     assert talk_label(true, 2) == "Caps Lock"
-    assert shortcut_rows(true, 0).len() == 5
+    assert shortcut_rows(true, 0).len() == 7
+    // Wispr Flow's defaults come first: Caps Lock on Windows, fn on a Mac.
+    assert preset_order(true)[0] == default_preset(true)
+    assert preset_order(false)[0] == default_preset(false)
+    assert talk_label(true, default_preset(true)) == "Caps Lock"
+    assert talk_label(false, default_preset(false)) == "fn"
+}
+
+test "the bar rests unless it is off or snoozed" {
+    let s = AppState { onboarding: false, now_ms: 1000 }
+    assert !bar_hidden(s)
+    assert bar_size(s).w == REST_W
+    s.bar_hover = true
+    assert bar_size(s).w == BAR_W
+    s.bar_snooze_ms = 1000 + 3600000
+    assert bar_hidden(s)
+    s.now_ms = 1001 + 3600000
+    assert !bar_hidden(s)
+    s.setup.show_bar = false
+    assert bar_hidden(s)
 }
 
 test "language rows list each code once with a pack" {
@@ -1769,7 +1974,60 @@ test "bar sits above the bottom edge on top-left displays" {
         scale: 1.0,
         flags: ui.DISPLAY_TOP_LEFT_ORIGIN,
     }
-    let p = bar_origin(dm)
+    let p = bar_origin(dm, ui.Size.new(BAR_W, BAR_H))
     assert p.x == (1920.0 - BAR_W) * 0.5
-    assert p.y == 1040.0 - BAR_H - 28.0
+    assert p.y == 1040.0 - BAR_H - BAR_GAP
+    // The resting pill shares the bottom edge, so it opens upward in place.
+    let q = bar_origin(dm, ui.Size.new(REST_W, REST_H))
+    assert q.y + REST_H == p.y + BAR_H
+}
+
+priv fn bar_probe_on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        Msg.BarClick => { s.status = "click" }
+        Msg.BarStop => { s.status = "stop" }
+        Msg.BarCancel => { s.status = "cancel" }
+        _ => ()
+    }
+    cmds
+}
+
+priv fn bar_press(mut w: ui.Scene<Msg>, mut s: AppState, at: ui.Rect) {
+    let x = at.x + at.w * 0.5
+    let y = at.y + at.h * 0.5
+    w.input_with(mut s, ui.Input.Move { x, y }, bar_draw, bar_probe_on)
+    w.input_with(mut s, ui.Input.Down { x, y }, bar_draw, bar_probe_on)
+    w.input_with(mut s, ui.Input.Up { x, y }, bar_draw, bar_probe_on)
+}
+
+test "the resting bar takes hover and a click" {
+    let s = AppState { onboarding: false }
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(64u64, REST_W, REST_H)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bar_draw)
+    assert w.hovered().is_none()
+    let bar = ui.Id.root().child("bar")
+    let .Some(at) = w.rect_of(bar) else { assert false; return }
+    bar_press(mut w, mut s, at)
+    assert s.status == "click"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bar_draw)
+    assert !w.hovered().is_none()
+}
+
+test "hands-free shows stop and cancel on the bar" {
+    let s = AppState { onboarding: false, holding: true, hands_free: true, bar: BarPhase.Listening }
+    let sh = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(64u64, BAR_W, BAR_H)
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bar_draw)
+    let bar = ui.Id.root().child("bar")
+    let .Some(stop) = w.rect_of(bar.child("stop")) else { assert false; return }
+    let .Some(cancel) = w.rect_of(bar.child("x")) else { assert false; return }
+    // Both fit inside the bar.
+    assert stop.x + stop.w <= BAR_W && cancel.x >= 0.0
+    bar_press(mut w, mut s, stop)
+    assert s.status == "stop"
+    bar_press(mut w, mut s, cancel)
+    assert s.status == "cancel"
 }

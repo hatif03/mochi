@@ -30,6 +30,8 @@ jobs:
         run: |
           chmod +x scripts/mac-build.sh
           ./scripts/mac-build.sh
+      - name: Offline check
+        run: sh scripts/check-offline.sh
       - name: Pack
         run: |
           chmod +x scripts/package-macos.sh
@@ -75,6 +77,11 @@ jobs:
           blood check
           blood test
           blood build --release -o mochi
+      - name: Offline check
+        shell: bash
+        env:
+          BLOOD_TOOLCHAIN_AUTO: "1"
+        run: sh scripts/check-offline.sh
       - name: Pack
         shell: pwsh
         run: .\scripts\package-windows.ps1
