@@ -15,11 +15,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Blood 0.0.28
         run: |
-          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz -o blood.tar.gz
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz -o blood-0.0.28-macos-arm64.tar.gz
           curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/SHA256SUMS.txt -o SHA256SUMS.txt
           grep "  blood-0.0.28-macos-arm64.tar.gz$" SHA256SUMS.txt | shasum -a 256 -c
           mkdir -p "$HOME/.local/blood"
-          tar -xzf blood.tar.gz -C "$HOME/.local/blood"
+          tar -xzf blood-0.0.28-macos-arm64.tar.gz -C "$HOME/.local/blood"
           BLOOD_BIN=$(find "$HOME/.local/blood" -type f -name blood | head -n 1)
           test -n "$BLOOD_BIN"
           echo "$(dirname "$BLOOD_BIN")" >> "$GITHUB_PATH"
