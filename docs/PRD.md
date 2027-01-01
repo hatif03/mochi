@@ -63,8 +63,9 @@ Currently on disk for development: English pack and Hindi pack, plus VAD, tinyli
 ## 6. Core loop
 
 ```
-hold hotkey -> capture 16 kHz mono -> VAD -> TinyASR (selected language)
-  -> rewrite (fillers, Backtrack, lists, dictionary, style)
+hold hotkey -> capture 16 kHz mono -> every 0.5 s to the engine: VAD -> TinyASR on each
+  finished stretch of speech -> release: the rest -> tinypar paragraphs
+  -> rewrite (fillers, spoken commands, corrections, Backtrack, dictionary, lists, chat tone)
   -> insert at cursor -> keep raw + rewritten in local history
 ```
 
@@ -85,9 +86,11 @@ Partial text may show in the Mochi overlay while speaking. The focused app recei
 | Local TinyASR | Installed packs, VAD, punctuation from the model, word timestamps kept internally |
 | Language setup | Add any TinyASR language the user navigates to; one code per utterance |
 | Rewrite on by default | Fillers, punctuation, capitalization, paragraph breaks via tinypar when text is long |
-| Backtrack | "actually", "scratch that", "never mind", restatements. Keep genuine uses of those words. Rules ship "scratch that" only: a rule cannot tell "actually" as a correction from "this is actually good", so the rest waits for the P1 model |
-| Lists | Sequence speech ("first / second", "one / two") becomes numbered or bulleted lists, separated from surrounding prose |
-| Spoken punctuation | "period", "comma", "new line", "new paragraph" win over automatic marks |
+| Backtrack | "actually", "scratch that", "never mind", restatements. Keep genuine uses of those words. Rules ship "scratch that" (drops the sentence before it) and one narrow "actually": a number, time, day or month followed by a cue ("actually", "no", "sorry", "wait", "I mean", "rather") and another value of the same kind, where the new value closes the thought ("at 2, actually 3" → "at 3"). A rule cannot tell other uses of "actually" from "this is actually good", so the rest waits for the P1 model |
+| Lists | Sequence speech ("first / second", "one / two", "1. / 2.") becomes a numbered list, separated from surrounding prose: markers with punctuation, counting up from 1, the first at a sentence start; the sentence before gets a colon, and what follows the last item becomes its own paragraph |
+| Spoken punctuation | "period", "comma", "question mark", "colon", "new line", "next line", "line break", "new paragraph", "skip a line" win over automatic marks; not after "a" or "the" or before "of" ("a new line of credit") |
+| Chat tone | In chat apps a one-line message of one or two sentences loses its final full stop |
+| Streaming | While the key is held the engine transcribes each stretch of speech as it ends, so release waits only for the last one. The text must equal one pass over the same clip |
 | Literal mode and undo rewrite | Raw transcript always stored. One action restores it |
 | Personal dictionary | Add, replace, import, export |
 | Surrounding-text insert | Match casing and spacing; continue mid-sentence |

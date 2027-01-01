@@ -1,4 +1,7 @@
-/// Local rewrite: fillers, spoken punctuation, Backtrack, lists, dictionary, snippets.
+/// Local cleanup of what TinyASR heard, with tinypar's line and paragraph breaks kept: fillers,
+/// spoken punctuation and line commands, the dictionary, spoken corrections, "scratch that", then
+/// lists. Wispr Flow does this with a server LLM. These rules cover the cases its docs describe,
+/// and each has a guard, so everyday sentences stay as they were said.
 namespace mochi
 
 @derive(std.Json)
@@ -34,40 +37,52 @@ pub fn save_dict(dir: str, doc: DictDoc) -> () needs { std.sys.Fs } fails { std.
     std.sys.Fs.write_atomic(dict_path(dir), std.bytes.of_str(std.json.encode(doc)).view_of())?
 }
 
-priv fn collapse_ws(s: str) -> str {
-    let out = ""
-    let gap = false
+// ---- words and breaks ----------------------------------------------------------------------
+
+priv fn is_break(t: str) -> bool { t == "\n" || t == "\n\n" }
+
+/// Words, with line ("\n") and paragraph ("\n\n") breaks as tokens of their own.
+priv fn tokens_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w = ""
+    let nl: u64 = 0
     for c in s.chars() {
         let u: u32 = c
-        if u == 10 {
-            if out.len() > 0 && !out.ends_with("\n") { out.push("\n") }
-            gap = false
-        } else if u == 32 || u == 9 || u == 13 {
-            gap = out.len() > 0 && !out.ends_with("\n")
+        if u == 10 || u == 13 || u == 32 || u == 9 {
+            if w.len() > 0 {
+                out.push(w.clone())
+                w = ""
+            }
+            if u == 10 { nl += 1 }
         } else {
-            if gap { out.push(" ") }
-            gap = false
-            std.text.push_char(mut out, c)
+            if nl > 0 && out.len() > 0 { out.push(if nl > 1 { "\n\n" } else { "\n" }) }
+            nl = 0
+            std.text.push_char(mut w, c)
         }
     }
-    out.trim().clone()
-}
-
-priv fn words_of(s: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for line in collapse_ws(s).split("\n") {
-        for w in line.split(" ") {
-            if w.len() > 0 { out.push(w.clone()) }
-        }
-    }
+    if w.len() > 0 { out.push(w) }
     out
 }
 
-priv fn join_words(ws: [str]) -> str {
+/// Words joined by spaces and breaks as they are (the stronger of two in a row); every line starts
+/// with a capital.
+priv fn join_tokens(ws: [str]) -> str {
     let out = ""
-    for i in 0u64..ws.len() {
-        if i > 0 { out.push(" ") }
-        out.push(ws[i])
+    let fresh = true
+    for t in ws {
+        if is_break(t) {
+            if out.len() == 0 || out.ends_with("\n\n") { continue }
+            if out.ends_with("\n") {
+                if t == "\n\n" { out.push("\n") }
+                continue
+            }
+            out.push(t)
+            fresh = true
+            continue
+        }
+        if !fresh { out.push(" ") }
+        out.push(if fresh { cap_word(t) } else { t.clone() })
+        fresh = false
     }
     out
 }
@@ -82,191 +97,505 @@ priv fn bare(w: str) -> str {
     out
 }
 
-priv fn is_filler(w: str) -> bool {
-    let b = bare(w)
-    b == "um" || b == "uh" || b == "er" || b == "ah" || b == "hmm" || b == "mm" || b == "uhhuh"
+priv fn is_mark(c: u8) -> bool { c == ',' || c == '.' || c == ';' || c == ':' || c == '!' || c == '?' }
+
+/// The punctuation at the end of a word: "notes." gives ".", "really?!" gives "?!".
+priv fn tail_of(w: str) -> str {
+    let i = w.len()
+    while i > 0 && is_mark(w.byte(i - 1)) { i -= 1 }
+    w[i..w.len()].clone()
 }
 
-priv fn spoken_mark(a: str, b: str) -> Option<str> {
-    if a == "new" && b == "line" { return .Some("\n") }
-    if a == "new" && b == "paragraph" { return .Some("\n\n") }
-    if a == "question" && b == "mark" { return .Some("?") }
-    if a == "exclamation" && (b == "mark" || b == "point") { return .Some("!") }
-    if a == "full" && b == "stop" { return .Some(".") }
-    .None
+priv fn strip_tail(w: str) -> str { w[0..w.len() - tail_of(w).len()].clone() }
+
+/// "Sam." and "really?" end a sentence; "2," does not.
+priv fn ends_sentence(w: str) -> bool {
+    let t = tail_of(w)
+    t.contains(".") || t.contains("!") || t.contains("?")
 }
 
-priv fn one_mark(w: str) -> Option<str> {
-    if w == "period" || w == "dot" { return .Some(".") }
-    if w == "comma" { return .Some(",") }
-    if w == "colon" { return .Some(":") }
-    if w == "semicolon" { return .Some(";") }
-    .None
+/// Where a sentence or line can start: the beginning, a break, or after . ! ? : or ;.
+priv fn boundary_before(ws: [str], i: u64) -> bool {
+    if i == 0 { return true }
+    let p = ws[i - 1].clone()
+    if is_break(p) { return true }
+    let t = tail_of(p)
+    t.contains(".") || t.contains("!") || t.contains("?") || t.contains(":") || t.contains(";")
 }
 
-/// A spoken mark wins over the one the model already wrote: "at 3, period" is "at 3.", not "at 3,.".
-priv fn push_mark(mut out: Vec<str>, m: str) {
-    if out.len() > 0 && m != "\n" && m != "\n\n" {
-        let last = out.pop() ?? ""
-        let n = last.len()
-        let c = if n > 1 { last.byte(n - 1) } else { 0u8 }
-        if c == ',' || c == '.' || c == ';' || c == ':' || c == '!' || c == '?' { out.push(last[0..n - 1].clone()) } else { out.push(last) }
+/// The first letter in capitals, unless the second already is ("iPhone", "eBay").
+priv fn cap_word(w: str) -> str {
+    if w.len() > 1 && std.text.is_ascii_upper(w.byte(1)) { return w.clone() }
+    let out = ""
+    let first = true
+    for c in w.chars() {
+        if first { std.text.push_char(mut out, std.text.upper_char(c)) } else { std.text.push_char(mut out, c) }
+        first = false
     }
-    out.push(m.clone())
+    out
 }
 
-priv fn apply_spoken(ws: Vec<str>) -> Vec<str> {
+/// Pushes `w`, with a capital when a sentence starts at it.
+priv fn push_word(mut out: Vec<str>, w: str, cap: bool) {
+    out.push(if cap && !is_break(w) { cap_word(w) } else { w.clone() })
+}
+
+// ---- spoken punctuation and line commands --------------------------------------------------
+
+/// The spoken command at `ws[i]`: how many words it takes and what it writes.
+priv fn command_at(ws: [str], i: u64) -> (u64, str) {
+    let a = bare(ws[i])
+    let b = if i + 1 < ws.len() { bare(ws[i + 1]) } else { "" }
+    let c = if i + 2 < ws.len() { bare(ws[i + 2]) } else { "" }
+    let d = if i + 3 < ws.len() { bare(ws[i + 3]) } else { "" }
+    if a == "start" && b == "a" && c == "new" && d == "paragraph" { return (4, "\n\n") }
+    if a == "start" && b == "a" && c == "new" && d == "line" { return (4, "\n") }
+    if a == "skip" && b == "a" && c == "line" { return (3, "\n\n") }
+    if (a == "new" || a == "next") && b == "paragraph" { return (2, "\n\n") }
+    if (a == "new" || a == "next") && b == "line" { return (2, "\n") }
+    if a == "line" && b == "break" { return (2, "\n") }
+    if a == "question" && b == "mark" { return (2, "?") }
+    if a == "exclamation" && (b == "mark" || b == "point") { return (2, "!") }
+    if a == "full" && b == "stop" { return (2, ".") }
+    if a == "period" { return (1, ".") }
+    if a == "comma" { return (1, ",") }
+    if a == "colon" { return (1, ":") }
+    if a == "semicolon" { return (1, ";") }
+    (0, "")
+}
+
+/// "a new line", "the period": the words of a command used as a noun.
+priv fn noun_before(out: [str]) -> bool {
+    if out.len() == 0 { return false }
+    let p = out[out.len() - 1].clone()
+    if is_break(p) || tail_of(p).len() > 0 { return false }
+    match bare(p) {
+        "a" | "an" | "the" | "this" | "that" | "these" | "those" | "each" | "every" | "any" | "no" | "one" | "another" | "my" | "your" | "our" | "their" | "his" | "her" | "its" => true
+        _ => false
+    }
+}
+
+/// Spoken punctuation and line commands. A spoken mark replaces the one the model wrote ("at 3,
+/// period" is "at 3."); a command used as a noun ("a new line of credit", "over a period of time")
+/// stays.
+priv fn apply_spoken(ws: [str]) -> Vec<str> {
     let out: Vec<str> = []
+    let cap = false
     let i: u64 = 0
     while i < ws.len() {
-        let a = bare(ws[i])
-        if i + 1 < ws.len() {
-            let b = bare(ws[i + 1])
-            if spoken_mark(a, b) is .Some(m) {
-                push_mark(mut out, m)
-                i += 2
+        let (n, m) = command_at(ws, i)
+        if n > 0 {
+            let open_of = tail_of(ws[i + n - 1]).len() == 0 && i + n < ws.len() && bare(ws[i + n]) == "of"
+            if !open_of && !(n <= 2 && noun_before(out)) {
+                if is_break(m) {
+                    out.push(m.clone())
+                    cap = true
+                } else if out.len() > 0 && !is_break(out[out.len() - 1]) {
+                    let prev = out.pop() ?? ""
+                    out.push("${strip_tail(prev)}$m")
+                    cap = m == "." || m == "?" || m == "!"
+                }
+                i += n
                 continue
             }
         }
-        if one_mark(a) is .Some(m) {
-            push_mark(mut out, m)
-        } else {
-            out.push(ws[i].clone())
-        }
+        push_word(mut out, ws[i], cap)
+        if !is_break(ws[i]) { cap = false }
         i += 1
     }
     out
 }
 
-priv fn drop_fillers(ws: Vec<str>) -> Vec<str> {
+// ---- fillers -------------------------------------------------------------------------------
+
+priv fn is_filler(w: str) -> bool {
+    match bare(w) {
+        "um" | "umm" | "uh" | "uhm" | "er" | "erm" | "ah" | "hmm" | "mm" | "uhhuh" => true
+        _ => false
+    }
+}
+
+/// "you know," as an aside ("It was, you know, fine."), not "Do you know where?".
+priv fn you_know_at(ws: [str], i: u64, out: [str]) -> bool {
+    if i + 1 >= ws.len() || bare(ws[i]) != "you" || tail_of(ws[i]).len() > 0 { return false }
+    if bare(ws[i + 1]) != "know" || tail_of(ws[i + 1]) != "," { return false }
+    out.len() == 0 || is_break(out[out.len() - 1]) || tail_of(out[out.len() - 1]).len() > 0
+}
+
+/// Where a dropped filler leaves punctuation: a full stop moves onto the word before ("fine, um."
+/// is "fine."), and an aside set off by commas takes one of them ("I think, um, we" is "I think
+/// we").
+priv fn carry_tail(mut out: Vec<str>, tail: str) {
+    if tail.len() == 0 || out.len() == 0 || is_break(out[out.len() - 1]) { return }
+    let prev = out.pop() ?? ""
+    if tail.contains(".") || tail.contains("!") || tail.contains("?") {
+        out.push("${strip_tail(prev)}${tail[tail.len() - 1..tail.len()]}")
+    } else if tail_of(prev) == "," {
+        out.push(strip_tail(prev))
+    } else {
+        out.push(prev)
+    }
+}
+
+priv fn drop_fillers(ws: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let cap = false
+    let i: u64 = 0
+    while i < ws.len() {
+        let n: u64 = if is_filler(ws[i]) { 1 } else if you_know_at(ws, i, out) { 2 } else { 0 }
+        if n > 0 {
+            carry_tail(mut out, tail_of(ws[i + n - 1]))
+            cap = boundary_before(out, out.len())
+            i += n
+            continue
+        }
+        push_word(mut out, ws[i], cap)
+        if !is_break(ws[i]) { cap = false }
+        i += 1
+    }
+    out
+}
+
+// ---- dictionary ----------------------------------------------------------------------------
+
+priv fn is_open(c: u8) -> bool { c == 34u8 || c == 39u8 || c == '(' || c == '[' }
+
+priv fn is_close(c: u8) -> bool { is_mark(c) || c == 34u8 || c == 39u8 || c == ')' || c == ']' }
+
+/// A word as its opening symbols, the word, and its closing symbols: "(Mochi)," is "(", "Mochi",
+/// "),". Symbols inside a word ("C++", "don't") stay in it.
+priv fn split_word(w: str) -> (str, str, str) {
+    let a: u64 = 0
+    while a < w.len() && is_open(w.byte(a)) { a += 1 }
+    let b = w.len()
+    while b > a && is_close(w.byte(b - 1)) { b -= 1 }
+    (w[0..a].clone(), w[a..b].clone(), w[b..w.len()].clone())
+}
+
+/// Every run of words that reads `src` (in any case) becomes `dst`, keeping the punctuation around
+/// it: "open mochi, now" with mochi → Mochi is "open Mochi, now". Breaks stay where they are.
+priv fn replace_phrase(ws: [str], src: str, dst: str) -> Vec<str> {
+    let want: Vec<str> = []
+    for w in src.split(" ") {
+        if w.trim().len() > 0 { want.push(std.text.lower(w.trim())) }
+    }
+    let to = dst.trim().clone()
+    if want.len() == 0 || to.len() == 0 { return ws.to_vec() }
     let out: Vec<str> = []
     let i: u64 = 0
     while i < ws.len() {
-        if is_filler(ws[i]) { i += 1; continue }
-        if i + 1 < ws.len() && bare(ws[i]) == "you" && bare(ws[i + 1]) == "know" {
-            i += 2
-            continue
+        let hit = i + want.len() <= ws.len()
+        let k: u64 = 0
+        while hit && k < want.len() {
+            let (_o, core, _c) = split_word(ws[i + k])
+            if std.text.lower(core) != want[k] { hit = false }
+            k += 1
         }
-        out.push(ws[i].clone())
-        i += 1
+        if hit {
+            let (lead, _core0, _c0) = split_word(ws[i])
+            let (_o1, _core1, trail) = split_word(ws[i + want.len() - 1])
+            out.push("$lead$to$trail")
+            i += want.len()
+        } else {
+            out.push(ws[i].clone())
+            i += 1
+        }
     }
     out
 }
 
-priv fn find_phrase(ws: [str], a: str, b: str) -> Option<u64> {
-    if ws.len() < 2 { return .None }
-    for i in 0u64..ws.len() - 1 {
-        if bare(ws[i]) == a && bare(ws[i + 1]) == b { return .Some(i) }
-    }
-    .None
+priv fn apply_dict(ws: [str], doc: DictDoc) -> Vec<str> {
+    let out = ws.to_vec()
+    for p in doc.replacements { out = replace_phrase(out, p.src, p.dst) }
+    for p in doc.snippets { out = replace_phrase(out, p.src, p.dst) }
+    for w in doc.words { out = replace_phrase(out, w, w) }
+    out
 }
 
-/// "scratch that" drops what came before it. It is the only rule: "actually" and "never mind" are
-/// everyday words ("this is actually a good idea", "never mind, I found it"), and a rule cannot tell
-/// a correction from a genuine use, so deleting on them loses what people meant to say.
-priv fn apply_backtrack(ws: Vec<str>) -> Vec<str> {
-    if find_phrase(ws, "scratch", "that") is .Some(i) {
-        let out: Vec<str> = []
-        for k in i + 2..ws.len() { out.push(ws[k].clone()) }
-        return out
+// ---- spoken corrections --------------------------------------------------------------------
+
+priv fn all_digits(b: str) -> bool {
+    if b.len() == 0 { return false }
+    for i in 0u64..b.len() {
+        if !std.text.is_ascii_digit(b.byte(i)) { return false }
     }
-    ws.clone()
+    true
 }
 
-priv fn ordinal_n(w: str) -> u64 {
+priv fn is_unit(b: str) -> bool { b == "am" || b == "pm" }
+
+/// What a correction can swap: 1 a number or time ("2", "3:30", "two", "2pm"), 2 a day, 3 a
+/// month; 0 anything else.
+priv fn kind_of(w: str) -> u64 {
     let b = bare(w)
-    if b == "first" { return 1 }
-    if b == "second" { return 2 }
-    if b == "third" { return 3 }
-    if b == "fourth" { return 4 }
-    if b == "fifth" { return 5 }
+    if all_digits(b) { return 1 }
+    if b.len() > 2 && is_unit(b[b.len() - 2..b.len()]) && all_digits(b[0..b.len() - 2]) { return 1 }
+    match b {
+        "zero" | "one" | "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine" | "ten" | "eleven" | "twelve" | "fifteen" | "twenty" | "thirty" | "forty" | "fifty" | "hundred" => 1
+        "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | "today" | "tomorrow" | "tonight" | "yesterday" => 2
+        "january" | "february" | "march" | "april" | "may" | "june" | "july" | "august" | "september" | "october" | "november" | "december" => 3
+        _ => 0
+    }
+}
+
+/// The correction cue at `ws[j]`, in words: "actually", "no", "sorry", "wait", "rather", "I
+/// mean", "or rather", "no wait", "no sorry", "no actually"; 0 for none.
+priv fn cue_at(ws: [str], j: u64) -> u64 {
+    let a = bare(ws[j])
+    let b = if j + 1 < ws.len() { bare(ws[j + 1]) } else { "" }
+    if a == "no" && (b == "wait" || b == "sorry" || b == "actually") { return 2 }
+    if (a == "or" && b == "rather") || (a == "i" && b == "mean") { return 2 }
+    if a == "actually" || a == "no" || a == "sorry" || a == "wait" || a == "rather" { return 1 }
     0
 }
 
-priv fn apply_lists(text: str) -> str {
-    let ws = words_of(text)
-    let hits: Vec<u64> = []
-    let nums: Vec<u64> = []
-    for i in 0u64..ws.len() {
-        let n = ordinal_n(ws[i])
-        if n > 0 {
-            hits.push(i)
-            nums.push(n)
-        }
-    }
-    if hits.len() < 2 { return text.clone() }
-    let sequential = true
-    for k in 1u64..nums.len() {
-        if nums[k] != nums[k - 1] + 1 { sequential = false }
-    }
-    if !sequential { return text.clone() }
-    let out = ""
-    if hits[0] > 0 {
-        for i in 0u64..hits[0] {
-            if i > 0 { out.push(" ") }
-            out.push(ws[i])
-        }
-        out.push("\n")
-    }
-    for k in 0u64..hits.len() {
-        let start = hits[k] + 1
-        let end = if k + 1 < hits.len() { hits[k + 1] } else { ws.len() }
-        out.push("${nums[k]}. ")
-        let item = ""
-        for i in start..end {
-            if item.len() > 0 { item.push(" ") }
-            item.push(ws[i])
-        }
-        let trimmed = cap_first(item.trim())
-        if trimmed.len() > 0 {
-            out.push(trimmed)
-            if !trimmed.ends_with(".") && !trimmed.ends_with("?") && !trimmed.ends_with("!") { out.push(".") }
-        }
-        if k + 1 < hits.len() { out.push("\n") }
-    }
-    out
-}
-
-priv fn replace_word(text: str, src: str, dst: str) -> str {
-    if src.len() == 0 { return text.clone() }
-    let ws = words_of(text)
-    let want = std.text.lower(src)
+/// Spoken corrections, as in Wispr Flow: "coffee at 2, actually 3" is "coffee at 3", and "to
+/// Tuesday. No, Wednesday." is "to Wednesday." Only a number, time, day or month is swapped, for
+/// one of the same kind, and only where the new one closes the thought: "This is actually good",
+/// "Actually, Tuesday was when we met" and "at 5. Actually 6 works better" stay as they were said.
+priv fn apply_corrections(ws: [str]) -> Vec<str> {
     let out: Vec<str> = []
-    for w in ws {
-        if std.text.lower(bare(w)) == want || std.text.lower(w) == want {
-            out.push(dst.clone())
-        } else {
-            out.push(w.clone())
+    let j: u64 = 0
+    while j < ws.len() {
+        let c = cue_at(ws, j)
+        if c > 0 && out.len() > 0 && j + c < ws.len() {
+            let xn: u64 = 1
+            let xk = kind_of(out[out.len() - 1])
+            let x_unit = ""
+            if xk == 0 && out.len() > 1 && is_unit(bare(out[out.len() - 1])) && kind_of(out[out.len() - 2]) == 1 {
+                xn = 2
+                xk = 1
+                x_unit = strip_tail(out[out.len() - 1])
+            }
+            let y = j + c
+            let yn: u64 = if kind_of(ws[y]) == 1 && tail_of(ws[y]).len() == 0 && y + 1 < ws.len() && is_unit(bare(ws[y + 1])) { 2 } else { 1 }
+            if xk > 0 && xk == kind_of(ws[y]) {
+                let y_last = ws[y + yn - 1].clone()
+                let closes = tail_of(y_last).len() > 0 || y + yn == ws.len()
+                let cue_comma = tail_of(ws[j + c - 1]).len() > 0
+                let ok = if ends_sentence(out[out.len() - 1]) { closes } else { closes || !cue_comma }
+                if ok {
+                    out = out.slice(0, out.len() - xn)
+                    if yn == 1 && x_unit.len() > 0 {
+                        out.push(strip_tail(ws[y]))
+                        out.push("$x_unit${tail_of(ws[y])}")
+                    } else {
+                        for k in y..y + yn { out.push(ws[k].clone()) }
+                    }
+                    j = y + yn
+                    continue
+                }
+            }
         }
-    }
-    join_words(out)
-}
-
-priv fn apply_dict(text: str, doc: DictDoc) -> str {
-    let out = text.clone()
-    for p in doc.replacements { out = replace_word(out, p.src, p.dst) }
-    for p in doc.snippets { out = replace_word(out, p.src, p.dst) }
-    for w in doc.words {
-        if w.len() == 0 { continue }
-        out = replace_word(out, w, w)
+        out.push(ws[j].clone())
+        j += 1
     }
     out
 }
 
-priv fn tidy_marks(s: str) -> str {
-    let t = s.replace(" .", ".").replace(" ,", ",").replace(" ?", "?").replace(" !", "!").replace(" :", ":").replace(" ;", ";")
-    t.replace("\n ", "\n").trim().clone()
-}
+// ---- scratch that --------------------------------------------------------------------------
 
-priv fn cap_first(s: str) -> str {
-    if s.len() == 0 { return s.clone() }
-    let out = ""
+/// "scratch that" takes back the sentence before it: "I'll send it today. Meet Tuesday, scratch
+/// that, Wednesday at noon." keeps "I'll send it today. Wednesday at noon."
+priv fn apply_backtrack(ws: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let cap = false
     let i: u64 = 0
-    for c in s.chars() {
-        if i == 0 { std.text.push_char(mut out, std.text.upper_char(c)) } else { std.text.push_char(mut out, c) }
+    while i < ws.len() {
+        if i + 1 < ws.len() && bare(ws[i]) == "scratch" && bare(ws[i + 1]) == "that" {
+            let cut = out.len()
+            while cut > 0 && is_break(out[cut - 1]) { cut -= 1 }
+            if cut > 0 && ends_sentence(out[cut - 1]) { cut -= 1 }
+            while cut > 0 && !is_break(out[cut - 1]) && !ends_sentence(out[cut - 1]) { cut -= 1 }
+            out = out.slice(0, cut)
+            cap = true
+            i += 2
+            continue
+        }
+        push_word(mut out, ws[i], cap)
+        if !is_break(ws[i]) { cap = false }
         i += 1
     }
     out
+}
+
+// ---- lists ---------------------------------------------------------------------------------
+
+/// 1 to 10 for "first" to "tenth" and "firstly" to "fifthly"; 99 for "finally" and "lastly".
+priv fn ordinal_n(b: str) -> u64 {
+    match b {
+        "first" | "firstly" => 1
+        "second" | "secondly" => 2
+        "third" | "thirdly" => 3
+        "fourth" | "fourthly" => 4
+        "fifth" | "fifthly" => 5
+        "sixth" => 6
+        "seventh" => 7
+        "eighth" => 8
+        "ninth" => 9
+        "tenth" => 10
+        "finally" | "lastly" => 99
+        _ => 0
+    }
+}
+
+priv fn cardinal_n(b: str) -> u64 {
+    match b {
+        "one" => 1
+        "two" => 2
+        "three" => 3
+        "four" => 4
+        "five" => 5
+        "six" => 6
+        "seven" => 7
+        "eight" => 8
+        "nine" => 9
+        "ten" => 10
+        _ => 0
+    }
+}
+
+/// A list marker at `ws[i]`: its number, its family (1 ordinal, 2 number word, 3 digits) and how
+/// many words it takes. It must carry punctuation ("First," "2." "three:"), so "the first time"
+/// and "two dogs" are not markers.
+priv fn marker_at(ws: [str], i: u64) -> (u64, u64, u64) {
+    let w = ws[i].clone()
+    let b = bare(w)
+    if b == "first" && tail_of(w).len() == 0 && i + 2 < ws.len() && bare(ws[i + 1]) == "of" && bare(ws[i + 2]) == "all" && tail_of(ws[i + 2]).len() > 0 { return (1, 1, 3) }
+    let t = tail_of(w)
+    if (t.len() == 0 && !w.ends_with(")")) || t.contains("?") || t.contains("!") { return (0, 0, 0) }
+    let o = ordinal_n(b)
+    if o > 0 { return (o, 1, 1) }
+    let c = cardinal_n(b)
+    if c > 0 { return (c, 2, 1) }
+    if all_digits(b) && b.len() <= 2 {
+        let n = std.num.parse_u64(b) ?? 0
+        if n > 0 { return (n, 3, 1) }
+    }
+    (0, 0, 0)
+}
+
+/// Lists, as in Wispr Flow: "Here is my list. One, eggs. Two, milk." becomes "Here is my list:"
+/// and a numbered line per item. A list needs two or more markers of one family counting up from 1,
+/// the first where a sentence starts and the rest after a sentence or a comma. Lists stay inside
+/// their paragraph.
+priv fn apply_lists(ws: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let para: Vec<str> = []
+    for t in ws {
+        if t == "\n\n" {
+            for x in list_para(para) { out.push(x.clone()) }
+            out.push("\n\n")
+            para.clear()
+        } else {
+            para.push(t.clone())
+        }
+    }
+    for x in list_para(para) { out.push(x.clone()) }
+    out
+}
+
+priv fn list_para(p: [str]) -> Vec<str> {
+    let i: u64 = 0
+    while i < p.len() {
+        let (n, fam, ln) = marker_at(p, i)
+        if n == 1 && boundary_before(p, i) {
+            let marks: Vec<u64> = [i]
+            let lens: Vec<u64> = [ln]
+            let k = i + ln
+            let done = false
+            while k < p.len() && !done {
+                let (n2, f2, l2) = marker_at(p, k)
+                let after = k > marks[marks.len() - 1] + lens[lens.len() - 1] && (boundary_before(p, k) || tail_of(p[k - 1]).contains(","))
+                // "finally" or "lastly" ends a list of any family
+                if after && ((f2 == fam && n2 == marks.len() + 1) || (n2 == 99 && marks.len() >= 2)) {
+                    marks.push(k)
+                    lens.push(l2)
+                    done = n2 == 99
+                    k += l2
+                    continue
+                }
+                if after && f2 == fam && n2 != 99 { break }
+                k += 1
+            }
+            let last = marks[marks.len() - 1] + lens[lens.len() - 1]
+            let has_last = false
+            for x in last..p.len() { if !is_break(p[x]) { has_last = true } }
+            if marks.len() >= 2 && has_last { return build_list(p, marks, lens) }
+        }
+        i += 1
+    }
+    p.to_vec()
+}
+
+/// The list's tokens: the intro ending in a colon, one numbered line per item, then what followed
+/// the last item's first sentence as a paragraph of its own. Items of up to three words lose their
+/// full stop; longer ones end with one.
+priv fn build_list(p: [str], marks: [u64], lens: [u64]) -> Vec<str> {
+    let out: Vec<str> = []
+    let intro_end = marks[0]
+    while intro_end > 0 && is_break(p[intro_end - 1]) { intro_end -= 1 }
+    for x in 0u64..intro_end {
+        if x + 1 == intro_end {
+            let t = tail_of(p[x])
+            if t.contains("?") || t.contains("!") || t.contains(":") { out.push(p[x].clone()) } else { out.push("${strip_tail(p[x])}:") }
+        } else {
+            out.push(p[x].clone())
+        }
+    }
+    let items: Vec<Vec<str>> = []
+    let rest_at = p.len()
+    for m in 0u64..marks.len() {
+        let from = marks[m] + lens[m]
+        let to = if m + 1 < marks.len() { marks[m + 1] } else { p.len() }
+        let item: Vec<str> = []
+        for x in from..to {
+            if is_break(p[x]) { continue }
+            item.push(p[x].clone())
+            if m + 1 == marks.len() && ends_sentence(p[x]) {
+                rest_at = x + 1
+                break
+            }
+        }
+        items.push(item)
+    }
+    let short = true
+    for it in items { if it.len() > 3 { short = false } }
+    for m in 0u64..items.len() {
+        if out.len() > 0 { out.push("\n") }
+        out.push("${m + 1}.")
+        let it = items[m].clone()
+        for x in 0u64..it.len() {
+            let w = if x == 0 { cap_word(it[x]) } else { it[x].clone() }
+            if x + 1 < it.len() {
+                out.push(w)
+                continue
+            }
+            let t = tail_of(w)
+            if short {
+                out.push(if t.contains("?") || t.contains("!") { w } else { strip_tail(w) })
+            } else {
+                out.push(if t.contains("?") || t.contains("!") || t.contains(".") { w } else { "${strip_tail(w)}." })
+            }
+        }
+    }
+    let rest: Vec<str> = []
+    for x in rest_at..p.len() { rest.push(p[x].clone()) }
+    let more = list_para(rest)
+    let has_more = false
+    for w in more { if !is_break(w) { has_more = true } }
+    if has_more {
+        out.push("\n\n")
+        for w in more { out.push(w.clone()) }
+    }
+    out
+}
+
+// ---- the pipeline ----------------------------------------------------------------------------
+
+priv fn tidy_marks(s: str) -> str {
+    let t = s.replace(" .", ".").replace(" ,", ",").replace(" ?", "?").replace(" !", "!").replace(" :", ":").replace(" ;", ";")
+    t.replace("\n ", "\n").replace(" \n", "\n").trim().clone()
 }
 
 pub fn rewrite_text(raw: str, doc: DictDoc, literal: bool) -> RewriteOut {
@@ -274,18 +603,44 @@ pub fn rewrite_text(raw: str, doc: DictDoc, literal: bool) -> RewriteOut {
     if literal || cleaned.len() == 0 {
         return RewriteOut { raw: cleaned.clone(), text: cleaned }
     }
-    let ws = drop_fillers(apply_spoken(words_of(cleaned)))
-    let kept = apply_backtrack(ws)
-    let joined = join_words(kept)
-    let listed = apply_lists(joined)
-    let named = apply_dict(listed, doc)
-    let tidy = cap_first(tidy_marks(named))
-    RewriteOut { raw: cleaned, text: tidy }
+    let ws = drop_fillers(apply_spoken(tokens_of(cleaned)))
+    let fixed = apply_backtrack(apply_corrections(apply_dict(ws, doc)))
+    let text = tidy_marks(join_tokens(apply_lists(fixed)))
+    RewriteOut { raw: cleaned, text: text }
 }
 
+// ---- chat apps -----------------------------------------------------------------------------
+
+/// Chat apps, by the name `foreground_app` gives: the executable on Windows, the app name on macOS.
+pub fn is_chat_app(app: str) -> bool {
+    if app == "messages" { return true }
+    for name in ["slack", "discord", "whatsapp", "telegram", "signal", "teams", "messenger"] {
+        if app.contains(name) { return true }
+    }
+    false
+}
+
+/// Chat punctuation, as in Wispr Flow: a one-line message of one or two sentences loses its final
+/// full stop ("Sounds good." is "Sounds good").
+pub fn chat_tone(text: str) -> str {
+    if text.contains("\n") || !text.ends_with(".") || text.ends_with("..") { return text.clone() }
+    let ends: u64 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        if u == 46 || u == 33 || u == 63 { ends += 1 }
+    }
+    if ends > 2 { return text.clone() }
+    text[0..text.len() - 1].clone()
+}
+
+// ---- tests ---------------------------------------------------------------------------------
+
 test "rewrite drops fillers" {
-    let r = rewrite_text("um please call uh Stella", DictDoc {}, false)
-    assert r.text == "Please call Stella"
+    assert rewrite_text("um please call uh Stella", DictDoc {}, false).text == "Please call Stella"
+    assert rewrite_text("I think, um, we should go.", DictDoc {}, false).text == "I think we should go."
+    assert rewrite_text("It was, you know, fine.", DictDoc {}, false).text == "It was fine."
+    assert rewrite_text("Do you know where it is?", DictDoc {}, false).text == "Do you know where it is?"
+    assert rewrite_text("Done. Um, next thing.", DictDoc {}, false).text == "Done. Next thing."
 }
 
 test "rewrite spoken punctuation" {
@@ -298,32 +653,112 @@ test "spoken mark replaces the model's own" {
     assert r.text == "Let's meet on Tuesday at 3. Bring the draft, the second draft."
 }
 
+test "spoken line and paragraph commands" {
+    // TinyASR's words for a clip that says them (fixtures/_tts/lines, tools/tts_clips.ps1)
+    let r = rewrite_text("Hi, Sam. New line, thanks for the notes. New paragraph. See you on Monday.", DictDoc {}, false)
+    assert r.text == "Hi, Sam.\nThanks for the notes.\n\nSee you on Monday."
+    assert rewrite_text("one line skip a line another", DictDoc {}, false).text == "One line\n\nAnother"
+}
+
+test "command words used as nouns stay" {
+    assert rewrite_text("I need a new line of credit.", DictDoc {}, false).text == "I need a new line of credit."
+    assert rewrite_text("It took a period of time.", DictDoc {}, false).text == "It took a period of time."
+    assert rewrite_text("The question mark is missing.", DictDoc {}, false).text == "The question mark is missing."
+}
+
 test "rewrite backtrack scratch that" {
-    let r = rewrite_text("meet on Tuesday scratch that Wednesday at noon", DictDoc {}, false)
-    assert r.text == "Wednesday at noon"
+    assert rewrite_text("meet on Tuesday scratch that Wednesday at noon", DictDoc {}, false).text == "Wednesday at noon"
+    assert rewrite_text("I'll send it today. Meet on Tuesday, scratch that, Wednesday at noon.", DictDoc {}, false).text == "I'll send it today. Wednesday at noon."
+    assert rewrite_text("I'll call at 3. Scratch that. I'll email.", DictDoc {}, false).text == "I'll email."
+}
+
+test "spoken corrections swap a value for one of its kind" {
+    assert rewrite_text("Let's do coffee at 2, actually 3.", DictDoc {}, false).text == "Let's do coffee at 3."
+    assert rewrite_text("Let's move the review to Tuesday. No, Wednesday.", DictDoc {}, false).text == "Let's move the review to Wednesday."
+    assert rewrite_text("Call at 2 pm, actually 3.", DictDoc {}, false).text == "Call at 3 pm."
+    assert rewrite_text("Book 2, no wait, 3, no 4 seats.", DictDoc {}, false).text == "Book 4 seats."
 }
 
 test "everyday words are not taken as corrections" {
     assert rewrite_text("This is actually a good idea.", DictDoc {}, false).text == "This is actually a good idea."
     assert rewrite_text("Never mind, I found it.", DictDoc {}, false).text == "Never mind, I found it."
     assert rewrite_text("I told her never mind the delay.", DictDoc {}, false).text == "I told her never mind the delay."
+    assert rewrite_text("Call me at 5. Actually 6 works better.", DictDoc {}, false).text == "Call me at 5. Actually 6 works better."
+    assert rewrite_text("We met on Monday. Actually, Tuesday was when we decided.", DictDoc {}, false).text == "We met on Monday. Actually, Tuesday was when we decided."
 }
 
 test "rewrite numbered list" {
-    let r = rewrite_text("There are three things we need to ship this week. First finish the pricing page. Second get legal to sign off. Third tell support about the Monday slip.", DictDoc {}, false)
-    assert r.text.contains("1. Finish the pricing page.")
-    assert r.text.contains("2. Get legal to sign off.")
-    assert r.text.contains("3. Tell support about the Monday slip.")
+    // TinyASR's words for fixtures/_tts/list-ordinal
+    let r = rewrite_text("There are three things I need from you this week. First, finish the pricing page. Second, get legal to sign off. Third, tell support about the Monday slip.", DictDoc {}, false)
+    assert r.text == "There are three things I need from you this week:\n1. Finish the pricing page.\n2. Get legal to sign off.\n3. Tell support about the Monday slip."
+}
+
+test "short items lose their full stops and the rest follows the list" {
+    // TinyASR's words for fixtures/_tts/list-cardinal
+    assert rewrite_text("Here is my grocery list. 1. Eggs, 2. Milk, 3. Bread.", DictDoc {}, false).text == "Here is my grocery list:\n1. Eggs\n2. Milk\n3. Bread"
+    assert rewrite_text("First, call Ana. Second, book the room. Thanks, everyone.", DictDoc {}, false).text == "1. Call Ana\n2. Book the room\n\nThanks, everyone."
+    assert rewrite_text("One, eggs. Two, milk. Finally, bread.", DictDoc {}, false).text == "1. Eggs\n2. Milk\n3. Bread"
+}
+
+test "counting words in prose is not a list" {
+    // TinyASR's words for fixtures/_tts/not-a-list
+    let s = "I have one cat and two dogs, and the first time I met them, my second thought was that we need a bigger place."
+    assert rewrite_text(s, DictDoc {}, false).text == s
+    assert rewrite_text("First, the good news. Third, nothing.", DictDoc {}, false).text == "First, the good news. Third, nothing."
 }
 
 test "rewrite dictionary replacement" {
+    let doc = DictDoc { replacements: [DictPair { src: "mochi", dst: "Mochi" }, DictPair { src: "tiny asr", dst: "TinyASR" }], words: ["C++"] }
+    assert rewrite_text("open mochi, now", doc, false).text == "Open Mochi, now"
+    assert rewrite_text("It runs tiny ASR (and c++).", doc, false).text == "It runs TinyASR (and C++)."
+}
+
+test "paragraph breaks survive the rewrite" {
     let doc = DictDoc { replacements: [DictPair { src: "mochi", dst: "Mochi" }] }
-    let r = rewrite_text("open mochi now", doc, false)
-    assert r.text.contains("Mochi")
+    assert rewrite_text("We shipped mochi.\n\nThe next step is the Mac build.\nThen docs.", doc, false).text == "We shipped Mochi.\n\nThe next step is the Mac build.\nThen docs."
 }
 
 test "literal rewrite keeps raw" {
     let r = rewrite_text("um hello", DictDoc {}, true)
     assert r.text == "um hello"
     assert r.raw == "um hello"
+}
+
+test "chat apps drop the full stop of a short message" {
+    assert chat_tone("Sounds good.") == "Sounds good"
+    assert chat_tone("Sounds good. See you at 3.") == "Sounds good. See you at 3"
+    assert chat_tone("One. Two. Three.") == "One. Two. Three."
+    assert chat_tone("Line one.\nLine two.") == "Line one.\nLine two."
+    assert chat_tone("Wait...") == "Wait..."
+    assert is_chat_app("slack") && is_chat_app("ms-teams") && is_chat_app("messages")
+    assert !is_chat_app("winword") && !is_chat_app("code")
+}
+
+/// Words the rules act on, and words around them, for the properties below.
+priv fn trigger_words() -> Vec<str> {
+    ["the", "a", "we", "go", "call", "at", "2", "3,", "pm", "Tuesday.", "Wednesday", "first,", "First,", "second.", "Second,", "third", "one,", "two", "1.", "2.", "new", "line", "paragraph", "period", "comma", "um", "uh,", "you", "know,", "actually", "no,", "wait", "scratch", "that", "of", "done.", "really?", "\n", "\n\n"]
+}
+
+test "the rules never invent a word" (seed: u64, mut t: std.Tape) {
+    let vocab = trigger_words()
+    let ws: Vec<str> = []
+    for _i in 0u64..t.pick(24) { ws.push(vocab[t.pick(vocab.len())].clone()) }
+    let input = std.text.join(ws, " ")
+    let out = rewrite_text(input, DictDoc {}, false).text
+    let heard: Vec<str> = []
+    for w in tokens_of(input) { heard.push(bare(w)) }
+    for w in tokens_of(out) {
+        let b = bare(w)
+        // list numbers are the only words the rules write
+        assert b.len() == 0 || heard.contains(b) || (all_digits(b) && w.ends_with("."))
+    }
+}
+
+test "the rules leave clean spacing" (seed: u64, mut t: std.Tape) {
+    let vocab = trigger_words()
+    let ws: Vec<str> = []
+    for _i in 0u64..t.pick(24) { ws.push(vocab[t.pick(vocab.len())].clone()) }
+    let out = rewrite_text(std.text.join(ws, " "), DictDoc {}, false).text
+    assert !out.contains("  ") && !out.contains(" \n") && !out.contains("\n ") && !out.contains("\n\n\n")
+    assert out == out.trim()
 }

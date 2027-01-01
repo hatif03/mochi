@@ -20,7 +20,7 @@ Wispr Flow is cloud STT plus a rewrite layer plus system-wide insert. Open-sourc
 Two native Blood processes (see [ROADMAP.md](ROADMAP.md) for the diagram and the plan):
 
 - `Mochi` (`app/`): the main window (onboarding, then Home / History / Dictionary / Languages / Settings), the floating bar with `assets/avatar/mochi.json`, the talk-key hook, mic capture, rewrite, paste, and the local store (JSON files in the models folder).
-- `mochi-engine serve` (`engine/`): one resident child per language pack, loaded once, fed one `T clip.wav` line per dictation, answering one JSON line. The pipe costs about 2 ms (METRICS L74).
+- `mochi-engine serve` (`engine/`): one resident child per language pack, loaded once, answering one JSON line per request line. While the key is held the app sends `A OFFSET chunk.wav` every half second; the engine runs VAD on the new audio and transcribes each stretch of speech that has ended (`Engine.stream_push` in `engine/pieces.blood`). On release `F clip.wav` carries the whole recording: if it starts with the streamed samples the engine transcribes only the rest (`stream_finish`), otherwise it makes one pass. `T clip.wav` is one pass, `C` drops a dictation, `L CODE` switches language. Replies carry the text on one line and, with `--para tinypar.tpar`, the same text with tinypar's breaks (`para`). The pipe costs about 2 ms (METRICS L74); `tools/serve_stream.py` checks that streamed and one-pass text match.
 
 A separate engine process keeps the UI responsive during a 0.3–2 s transcription and an engine crash costs only a restart on the next dictation (`ensure_engine`). A sidecar rewrite model, if added later, is optional and local. Core dictation does not depend on it.
 
@@ -86,14 +86,19 @@ Audio contract from the tinyasr skill: mono float32, 16 kHz, samples in [-1, 1].
 
 Rules in Blood, always local:
 
-1. Dictionary and snippets
-2. Spoken punctuation and line breaks
-3. Filler removal
-4. Backtrack heuristics
-5. List detector (ordinals and sequence words)
-6. tinypar when loaded and text is long
-7. Style by focused app (P1)
-8. Surrounding-text casing and spacing
+In `app/rewrite.blood`, over words with line and paragraph breaks kept as tokens, in this order:
+
+1. tinypar's breaks, from the engine (`para`), when the text is 300 characters or more
+2. Spoken punctuation and line commands, skipped after a determiner or before "of"
+3. Fillers and "you know," asides
+4. Dictionary and snippets
+5. Spoken corrections of a number, time, day or month ("at 2, actually 3")
+6. "scratch that": the sentence before it goes
+7. Lists: punctuated markers of one family counting up from 1
+8. Chat tone in chat apps (in `app.blood`, after the rules)
+9. Surrounding-text casing and spacing (P1)
+
+Two taped property tests fuzz the rules with trigger words (`blood test -k "the rules" --fuzz 60s`): they never invent a word and never leave stray spaces.
 
 Optional P1 model rewrite sits after rules, with a 2 s budget. Failure pastes the last good text.
 
