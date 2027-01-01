@@ -45,7 +45,7 @@ jobs:
           path: dist/mochi-windows-x64.zip
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install Blood 0.0.28
