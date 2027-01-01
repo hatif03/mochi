@@ -1,1 +1,14 @@
 *.sh text eol=lf
+
+# GitHub's language bar counts only Mochi's own code. Not counted: the agent-skill copies, Blood's
+# own installer, the demo film and the website. GitHub has no entry for Blood yet (even Blood's
+# repo shows C), so the .blood files stay uncounted until Linguist adds the language.
+.agents/skills/** linguist-vendored
+.claude/skills/** linguist-vendored
+.codex/skills/** linguist-vendored
+.cursor/skills/** linguist-vendored
+.devin/skills/** linguist-vendored
+.github/skills/** linguist-vendored
+tools/install-blood.ps1 linguist-vendored
+film/** linguist-documentation
+site/** linguist-documentation
