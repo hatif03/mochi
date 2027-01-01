@@ -26,7 +26,7 @@ engine_sig=$(cd engine && blood show --sig ta.main ta.cmd_serve ta.cmd_stream) |
 no_net "the engine" "$engine_sig"
 if grep -n "Dep {" engine/package.blood; then fail "the engine has a package dependency"; fi
 if grep -nE "ws2_32|winhttp|wininet|WSAStartup|getaddrinfo|socket\(|NSURLSession|NSURLConnection|CFNetwork|curl_|URLRequest" \
-  app/win_input.c app/mac_input.m engine/*.c engine/*.m app/package.blood engine/package.blood; then
+  app/win_input.c app/mac_input.m app/linux_input.c engine/*.c engine/*.m app/package.blood engine/package.blood; then
   fail "native code names a network API"
 fi
 others=$(grep -l "curl" app/*.blood engine/*.blood | grep -v "^app/polish.blood$" || true)

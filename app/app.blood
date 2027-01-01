@@ -120,7 +120,9 @@ pub struct AppState {
     pub dict: DictDoc = DictDoc {}
     pub hist: HistoryDoc = HistoryDoc {}
     pub stats: StatsDoc = StatsDoc {}
-    pub windows: bool = true
+    pub os: std.os.Os = .Windows
+    /// Why the talk key cannot work, when the OS would not let Mochi read the keyboard.
+    pub hook_note: str = ""
     pub autostart: bool = false
     pub query: str = ""
     pub picked: Vec<str> = []
@@ -182,51 +184,62 @@ pub struct AppState {
 
 // ---- platform words ----------------------------------------------------------------------
 
-pub fn talk_keys(windows: bool, preset: u64) -> Vec<str> {
-    if windows {
-        if preset == 1 { return ["Right Ctrl"] }
-        if preset == 2 { return ["Caps Lock"] }
-        return ["Ctrl", "Win"]
+/// This platform's word: Windows, a Mac, or Linux (and anything else that is not a Mac).
+pub fn per_os(os: std.os.Os, win: str, mac: str, linux: str) -> str {
+    match os {
+        .Windows => win.clone()
+        .MacOs => mac.clone()
+        _ => linux.clone()
     }
-    if preset == 1 { return ["fn"] }
-    if preset == 2 { return ["Right Command"] }
-    ["Control", "Option"]
 }
 
-pub fn talk_label(windows: bool, preset: u64) -> str { std.text.join(talk_keys(windows, preset), " + ") }
-
-pub fn preset_names(windows: bool) -> Vec<str> {
-    if windows { return ["Ctrl + Win", "Right Ctrl", "Caps Lock"] }
-    ["Control + Option", "fn (Globe)", "Right Command"]
+pub fn talk_keys(os: std.os.Os, preset: u64) -> Vec<str> {
+    if os is .MacOs {
+        if preset == 1 { return ["fn"] }
+        if preset == 2 { return ["Right Command"] }
+        return ["Control", "Option"]
+    }
+    if preset == 1 { return ["Right Ctrl"] }
+    if preset == 2 { return ["Caps Lock"] }
+    ["Ctrl", per_os(os, "Win", "Option", "Super")]
 }
 
-/// The order the talk keys are offered in: Wispr Flow's default for the platform first.
-pub fn preset_order(windows: bool) -> Vec<u64> { if windows { [2, 0, 1] } else { [1, 0, 2] } }
+pub fn talk_label(os: std.os.Os, preset: u64) -> str { std.text.join(talk_keys(os, preset), " + ") }
 
-pub fn wispr_note(windows: bool) -> str {
-    if windows { return "Coming from Wispr Flow? Same keys: hold Caps Lock, Ctrl + Win + Space for hands-free, Alt + Shift + Z to paste the last one again." }
-    "Coming from Wispr Flow? Same keys: hold fn, fn + Space for hands-free."
+pub fn preset_names(os: std.os.Os) -> Vec<str> {
+    if os is .MacOs { return ["Control + Option", "fn (Globe)", "Right Command"] }
+    [per_os(os, "Ctrl + Win", "", "Ctrl + Super"), "Right Ctrl", "Caps Lock"]
 }
 
-pub fn always_note(windows: bool) -> str {
-    let place = if windows { "the tray, by the clock" } else { "the menu bar" }
-    "Closing the window keeps Mochi in $place, so your talk key keeps working. After Quit, the talk key does nothing until you open Mochi again."
+/// The order the talk keys are offered in: the platform's default first.
+pub fn preset_order(os: std.os.Os) -> Vec<u64> { if os is .Windows { [2, 0, 1] } else { [1, 0, 2] } }
+
+pub fn wispr_note(os: std.os.Os) -> str {
+    per_os(os,
+        "Coming from Wispr Flow? Same keys: hold Caps Lock, Ctrl + Win + Space for hands-free, Alt + Shift + Z to paste the last one again.",
+        "Coming from Wispr Flow? Same keys: hold fn, fn + Space for hands-free.",
+        "Coming from Wispr Flow on Windows? Same shortcuts: Ctrl + Super + Space for hands-free, Alt + Shift + Z to paste the last one again.")
+}
+
+pub fn always_note(os: std.os.Os) -> str {
+    let place = per_os(os, "in the tray, by the clock", "in the menu bar", "running behind its bar (right-click the bar to open this window)")
+    "Closing the window keeps Mochi $place, so your talk key keeps working. After Quit, the talk key does nothing until you open Mochi again."
 }
 
 /// (keys, what they do) for the cheat sheet.
-pub fn shortcut_rows(windows: bool, preset: u64) -> Vec<(str, str)> {
-    let talk = talk_label(windows, preset)
+pub fn shortcut_rows(os: std.os.Os, preset: u64) -> Vec<(str, str)> {
+    let talk = talk_label(os, preset)
     let rows: Vec<(str, str)> = []
     rows.push(("Hold $talk", "Dictate while held; let go to paste"))
-    if windows {
-        rows.push(("Ctrl + Win + Space", "Hands-free: keeps listening until you press it again"))
+    if !(os is .MacOs) {
+        rows.push((per_os(os, "Ctrl + Win + Space", "", "Ctrl + Super + Space"), "Hands-free: keeps listening until you press it again"))
     } else {
         rows.push(("$talk + Space", "Hands-free: keeps listening; press $talk to stop"))
     }
     rows.push(("Double-tap $talk", "Hands-free too; press $talk to stop"))
     rows.push(("Click the Mochi bar", "Hands-free; the bar's stop button ends it"))
     rows.push(("Esc", "Cancel while listening"))
-    if windows {
+    if !(os is .MacOs) {
         rows.push(("Alt + Shift + Z", "Paste the last dictation again"))
         rows.push(("Alt + Shift + X", "Copy the last dictation"))
     } else {
@@ -295,7 +308,7 @@ pub fn app_from_disk(dir: str) -> AppState needs { HostIo, std.sys.Fs, std.sys.E
         page: if onboarding { Page.Welcome } else { Page.Home },
         onboarding: onboarding,
         models: dir.clone(),
-        windows: std.sys.host_is_windows(),
+        os: std.os.target(),
         autostart: autostart_on(),
         hist: load_history(dir),
         stats: load_stats(dir),
@@ -306,7 +319,7 @@ pub fn app_from_disk(dir: str) -> AppState needs { HostIo, std.sys.Fs, std.sys.E
     s.dict = dict
     s.setup = doc
     // A new install gets Wispr Flow's key for the platform until the user picks one.
-    if !s.setup.onboarded && !s.setup.preset_chosen { s.setup.preset = default_preset(s.windows) }
+    if !s.setup.onboarded && !s.setup.preset_chosen { s.setup.preset = default_preset(s.os) }
     if onboarding { s.autostart = true }
     // A crash can leave a recording behind; nothing should outlive the engine reading it.
     remove_clips(dir)
@@ -1097,7 +1110,7 @@ pub fn privacy_lines(s: AppState) -> Vec<str> {
     out.push(if n == 0 { "History: nothing saved." } else { "History: ${with_commas(n)} dictations, with the app, language and timings." })
     out.push("Dictionary: ${s.dict.words.len()} words and ${s.dict.replacements.len()} replacements.")
     out.push("Recordings: deleted as soon as they are turned into text.")
-    out.push(if s.windows { "Clipboard: a dictation is there only for the paste, and stays out of clipboard history and cloud sync." } else { "Clipboard: a dictation is there only for the paste, marked so clipboard managers skip it." })
+    out.push(per_os(s.os, "Clipboard: a dictation is there only for the paste, and stays out of clipboard history and cloud sync.", "Clipboard: a dictation is there only for the paste, marked so clipboard managers skip it.", "Clipboard: a dictation is there only for the paste; a clipboard manager may still record it."))
     if ai_ready(s.setup) {
         out.push("Network: language packs from Hugging Face, and AI formatting. No account, no telemetry.")
         out.push("AI formatting: the text of each dictation, never the audio, goes to ${ai_host(s.setup)} with your key.")
@@ -1116,9 +1129,9 @@ priv fn mic_help(s: AppState, mut v: ui.View<Msg>) {
     let body = v.style(body_style())
     let btn = v.style(btn_style())
     let fix = if s.mic_denied {
-        if s.windows { "Turn on Microphone access and Let desktop apps access your microphone, then try again." } else { "Turn Mochi on under Microphone, then try again. macOS may ask you to reopen Mochi." }
+        per_os(s.os, "Turn on Microphone access and Let desktop apps access your microphone, then try again.", "Turn Mochi on under Microphone, then try again. macOS may ask you to reopen Mochi.", "Check that the sound server lets Mochi record, then try again.")
     } else {
-        if s.windows { "Check that a microphone is connected and chosen as the input device." } else { "Check that a microphone is connected and chosen under Input." }
+        per_os(s.os, "Check that a microphone is connected and chosen as the input device.", "Check that a microphone is connected and chosen under Input.", "Check that a microphone is connected and chosen as the input in Sound settings.")
     }
     v.col("mic-help", ui.Box.col(8.0).with_style(tint).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Mochi can't use your microphone", head)
@@ -1151,7 +1164,7 @@ priv fn kept_help(s: AppState, mut v: ui.View<Msg>) {
     v.col("kept", ui.Box.col(8.0).with_style(tint).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Mochi could not read some of its files", head)
         v.text_box("m", "It kept a copy of each (${std.text.join(s.unreadable, ", ")}) so nothing is lost, and started those settings fresh. Delete the copies when you no longer need them.", ui.Sizing.Fill, ui.Sizing.Hug, body)
-        v.button_styled("open", if s.windows { "Show in Explorer" } else { "Show in Finder" }, btn, Msg.OpenFolder)
+        v.button_styled("open", per_os(s.os, "Show in Explorer", "Show in Finder", "Open the folder"), btn, Msg.OpenFolder)
     }
 }
 
@@ -1343,7 +1356,7 @@ priv fn draw_welcome(s: AppState, mut v: ui.View<Msg>) {
         v.text("a", "Talk.", d1)
         v.text("b", "Mochi types.", d2)
     }
-    v.text_box("lead", "Hold ${talk_label(s.windows, s.setup.preset)}, say what you mean, let go. Clean text lands wherever your cursor is. Speech is turned into text on this computer: no account, no cloud.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.text_box("lead", "Hold ${talk_label(s.os, s.setup.preset)}, say what you mean, let go. Clean text lands wherever your cursor is. Speech is turned into text on this computer: no account, no cloud.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     v.col("points", ui.Box.col(8.0)) { mut v =>
         v.text("p1", "•  Works in any app with a text box", body)
         v.text("p2", "•  38 language packs, more than 100 language and script codes", body)
@@ -1456,9 +1469,9 @@ priv fn draw_mic(s: AppState, mut v: ui.View<Msg>) {
 priv fn preset_row(s: AppState, mut v: ui.View<Msg>) {
     let small = v.style(small_btn_style())
     let on = v.style(btn_style())
-    let names = preset_names(s.windows)
+    let names = preset_names(s.os)
     v.row("presets", ui.Box.row(8.0)) { mut v =>
-        for i in preset_order(s.windows) {
+        for i in preset_order(s.os) {
             v.button_styled("p$i", names[i], if s.setup.preset == i { on } else { small }, Msg.Preset { n: i })
         }
     }
@@ -1470,15 +1483,16 @@ priv fn draw_keys(s: AppState, mut v: ui.View<Msg>) {
     let mute = v.style(mute_style())
     let card = v.style(card_style())
     v.text("t", "Your talk key", title)
-    v.text_box("l", "Hold ${talk_label(s.windows, s.setup.preset)} now. Mochi listens while you hold it and types when you let go.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.text_box("l", "Hold ${talk_label(s.os, s.setup.preset)} now. Mochi listens while you hold it and types when you let go.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     v.col("keys", ui.Box.col(12.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug).with_align(ui.Align.Center)) { mut v =>
-        keycaps(mut v, "caps", talk_keys(s.windows, s.setup.preset), s.key_down)
+        keycaps(mut v, "caps", talk_keys(s.os, s.setup.preset), s.key_down)
         v.text("state", if s.key_down { "Holding. Let go when you're done talking." } else if s.keys_ok { "Got it. That's your talk key." } else { "Waiting for the keys..." }, mute)
+        if s.hook_note.len() > 0 { v.text_box("why", s.hook_note, ui.Sizing.Fill, ui.Sizing.Hug, mute) }
     }
     v.text("pre", "Prefer another key?", mute)
     preset_row(s, mut v)
-    v.text_box("wf", wispr_note(s.windows), ui.Sizing.Fill, ui.Sizing.Hug, mute)
-    if !s.windows && s.setup.preset == 1 {
+    v.text_box("wf", wispr_note(s.os), ui.Sizing.Fill, ui.Sizing.Hug, mute)
+    if s.os is .MacOs && s.setup.preset == 1 {
         v.text_box("fn", "For fn, set System Settings > Keyboard > \"Press Globe key to\" to Do Nothing.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
     }
     nav_row(mut v, .Some(Page.Mic), if s.keys_ok { "Continue" } else { "Skip" }, Msg.Go { page: Page.Try })
@@ -1492,7 +1506,7 @@ priv fn draw_try(s: AppState, mut v: ui.View<Msg>) {
     let card = v.style(tint_card_style())
     let big = v.style(ui.Style.plain().with_color(ink()).with_font(ui.Font.sized(18.0, ui.FACE_REGULAR)))
     v.text("t", "Try it", title)
-    v.text_box("l", "Hold ${talk_label(s.windows, s.setup.preset)} and say: \"Let's meet on Tuesday at three, period. Bring the draft, um, the second draft.\"", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.text_box("l", "Hold ${talk_label(s.os, s.setup.preset)} and say: \"Let's meet on Tuesday at three, period. Bring the draft, um, the second draft.\"", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     v.col("pad", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Fixed { pt: 190.0 })) { mut v =>
         if s.holding {
             let lv = s.levels.clone()
@@ -1520,7 +1534,7 @@ priv fn draw_shortcuts(s: AppState, mut v: ui.View<Msg>) {
     let keys = v.style(heading_style())
     let body = v.style(mute_style())
     v.col("sheet", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
-        let rows = shortcut_rows(s.windows, s.setup.preset)
+        let rows = shortcut_rows(s.os, s.setup.preset)
         for i in 0u64..rows.len() {
             v.row_at("r", i, ui.Box.row(12.0).with_align(ui.Align.Center)) { mut v =>
                 v.text_box("k", rows[i].0, ui.Sizing.Fixed { pt: 210.0 }, ui.Sizing.Hug, keys)
@@ -1534,9 +1548,9 @@ priv fn draw_done(s: AppState, mut v: ui.View<Msg>) {
     let title = v.style(title_style())
     let lead = v.style(lead_style())
     v.text("t", "You're set", title)
-    v.text_box("l", "Mochi stays on, like Wispr Flow: the bar waits at the bottom of your screen (click it to dictate hands-free) and the Mochi icon in the ${if s.windows { "tray" } else { "menu bar" }} opens this window. Close it any time; your talk key keeps working.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    v.text_box("l", "Mochi stays on, like Wispr Flow: the bar waits at the bottom of your screen (click it to dictate hands-free) and ${per_os(s.os, "the Mochi icon in the tray", "the Mochi icon in the menu bar", "a right-click on the bar")} opens this window. Close it any time; your talk key keeps working.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     draw_shortcuts(s, mut v)
-    ui.kit.switch(mut v, "auto", if s.windows { "Start Mochi when I sign in" } else { "Start Mochi when I log in" }, s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
+    ui.kit.switch(mut v, "auto", per_os(s.os, "Start Mochi when I sign in", "Start Mochi when I log in", "Start Mochi when I log in"), s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
     nav_row(mut v, .Some(Page.Try), "Open Mochi", Msg.Finish)
 }
 
@@ -1589,7 +1603,7 @@ priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
             let st = if s.holding { "Listening" } else if s.bar == BarPhase.Working { "Working" } else if s.mic_error.len() > 0 { if s.mic_denied { "Microphone blocked" } else { "No microphone" } } else if s.eng.ready { "Ready · ${s.setup.default_lang}" } else if s.eng.error.len() > 0 { "Engine stopped" } else { "Loading ${s.setup.default_lang}" }
             v.text("t", st, chip_t)
         }
-        v.text_box("hint", "Hold ${talk_label(s.windows, s.setup.preset)} in any app.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        v.text_box("hint", "Hold ${talk_label(s.os, s.setup.preset)} in any app.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
         v.button_box("hide", "Hide window", ui.Sizing.Fill, ui.Sizing.Hug, link, Msg.HideMain)
     }
 }
@@ -1604,7 +1618,7 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
     let tint = v.style(tint_card_style())
     let card = v.style(card_style())
     let week = words_this_week(s.hist, s.now_ms)
-    v.text("t", "Hold ${talk_label(s.windows, s.setup.preset)} and talk.", title)
+    v.text("t", "Hold ${talk_label(s.os, s.setup.preset)} and talk.", title)
     v.text_box("l", "Mochi types into whatever app has your cursor. Let go to paste. Esc cancels.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     mic_help(s, mut v)
     silence_help(s, mut v)
@@ -1790,7 +1804,8 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
     v.col("keys", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Talk key", head)
         preset_row(s, mut v)
-        v.text_box("wf", wispr_note(s.windows), ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        v.text_box("wf", wispr_note(s.os), ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        if s.hook_note.len() > 0 { v.text_box("why", s.hook_note, ui.Sizing.Fill, ui.Sizing.Hug, faint) }
         draw_shortcuts(s, mut v)
     }
     v.col("write", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
@@ -1803,8 +1818,8 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
         v.text("h", "Always on", head)
         ui.kit.switch(mut v, "bar", "Show the Mochi bar at all times", s.setup.show_bar, Msg.ToggleBar, ui.tokens.Theme.Light)
         ui.kit.switch(mut v, "snd", "Play a sound when listening starts and stops", s.setup.sounds, Msg.ToggleSounds, ui.tokens.Theme.Light)
-        ui.kit.switch(mut v, "auto", if s.windows { "Start Mochi when I sign in" } else { "Start Mochi when I log in" }, s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
-        v.text_box("n", always_note(s.windows), ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        ui.kit.switch(mut v, "auto", per_os(s.os, "Start Mochi when I sign in", "Start Mochi when I log in", "Start Mochi when I log in"), s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
+        v.text_box("n", always_note(s.os), ui.Sizing.Fill, ui.Sizing.Hug, faint)
         v.button_styled("quit", "Quit Mochi", small, Msg.Quit)
     }
     v.col("privacy", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
@@ -1817,7 +1832,7 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
         let lines = privacy_lines(s)
         for i in 0u64..lines.len() { v.text_box("p$i", lines[i], ui.Sizing.Fill, ui.Sizing.Hug, mute) }
         v.row("acts", ui.Box.row(8.0)) { mut v =>
-            v.button_styled("open", if s.windows { "Show in Explorer" } else { "Show in Finder" }, small, Msg.OpenFolder)
+            v.button_styled("open", per_os(s.os, "Show in Explorer", "Show in Finder", "Open the folder"), small, Msg.OpenFolder)
             if s.hist.items.len() > 0 { v.button_styled("del", "Delete history", small, Msg.ClearHistory) }
         }
     }
@@ -1853,7 +1868,7 @@ pub fn key_shaped(key: str) -> bool {
 }
 
 pub fn ai_privacy(s: AppState) -> str {
-    let kept = if s.windows { "The key is sealed by Windows for your account." } else { "The key is kept in your Keychain." }
+    let kept = per_os(s.os, "The key is sealed by Windows for your account.", "The key is kept in your Keychain.", "The key is kept in a file only your account can read.")
     "When this is on, the text of each dictation, never the audio, goes to ${ai_host(s.setup)} and comes back formatted. If the model fails or takes over 15 s, Mochi pastes its own version. $kept"
 }
 
@@ -1955,7 +1970,7 @@ pub fn bar_draw(s: AppState, mut v: ui.View<Msg>) {
                 v.on_click(Msg.BarStop)
             }
         } else if s.bar == BarPhase.Hidden {
-            v.text_box("t", "Click or hold ${talk_label(s.windows, s.setup.preset)}", ui.Sizing.Fill, ui.Sizing.Hug, txt)
+            v.text_box("t", "Click or hold ${talk_label(s.os, s.setup.preset)}", ui.Sizing.Fill, ui.Sizing.Hug, txt)
         } else if s.bar == BarPhase.Working {
             v.canvas("w", ui.Size.new(104.0, 30.0), |mut c, t| { paint_dots(mut c, t.ns, 104.0, 30.0, rice()) })
         } else {
@@ -2043,13 +2058,15 @@ pub fn page_named(name: str, fallback: Page) -> Page {
 /// `background`: started at sign-in, so only the bar and the tray icon come up, as in Wispr Flow.
 priv fn app_run(dir: str, background: bool, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
     let real = !ui_test_mode()
+    let hook_note = ""
     if real {
-        hook_start() catch { HostError { .. } => () }
+        hook_start() catch { HostError { message: m } => { hook_note = m } }
         tray_start()
     }
     defer if real { hook_stop() }
     defer if real { tray_stop() }
     let s = app_from_disk(dir)
+    s.hook_note = hook_note
     s.now_ms = std.time.wall_ns() / 1000000
     if background && !s.onboarding { s.main_visible = false }
     // `MOCHI_SHOT=DIR` (test copies only): save both windows as DIR/main.png and DIR/bar.png once
@@ -2185,15 +2202,20 @@ test "only a key-shaped clipboard is saved as a key" {
 }
 
 test "talk keys per platform" {
-    assert talk_label(true, 0) == "Ctrl + Win"
-    assert talk_label(false, 0) == "Control + Option"
-    assert talk_label(true, 2) == "Caps Lock"
-    assert shortcut_rows(true, 0).len() == 7
-    // Wispr Flow's defaults come first: Caps Lock on Windows, fn on a Mac.
-    assert preset_order(true)[0] == default_preset(true)
-    assert preset_order(false)[0] == default_preset(false)
-    assert talk_label(true, default_preset(true)) == "Caps Lock"
-    assert talk_label(false, default_preset(false)) == "fn"
+    assert talk_label(.Windows, 0) == "Ctrl + Win"
+    assert talk_label(.MacOs, 0) == "Control + Option"
+    assert talk_label(.Linux, 0) == "Ctrl + Super"
+    assert talk_label(.Windows, 2) == "Caps Lock"
+    assert shortcut_rows(.Windows, 0).len() == 7
+    assert shortcut_rows(.Linux, 1)[1].0 == "Ctrl + Super + Space"
+    // The default comes first: Caps Lock on Windows and fn on a Mac, as in Wispr Flow; Right Ctrl on Linux.
+    assert preset_order(.Windows)[0] == default_preset(.Windows)
+    assert preset_order(.MacOs)[0] == default_preset(.MacOs)
+    assert preset_order(.Linux)[0] == default_preset(.Linux)
+    assert talk_label(.Windows, default_preset(.Windows)) == "Caps Lock"
+    assert talk_label(.MacOs, default_preset(.MacOs)) == "fn"
+    assert talk_label(.Linux, default_preset(.Linux)) == "Right Ctrl"
+    assert per_os(.Linux, "a", "b", "c") == "c"
 }
 
 test "the bar rests unless it is off or snoozed" {

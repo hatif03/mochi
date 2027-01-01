@@ -153,6 +153,17 @@ Machine for L98–L99: the machine table above (HP Laptop 14s-dy5xxx, Windows 11
 | L98 | `mochi polish` to IFM, `IFM/Jais-3-MoVA-36B-A4B`, through the system curl: a spoken three-item list (Settings' test sentence, and the same list in Hindi and in Arabic), 5 runs each | en median 1,151 ms (826–1,525); hi 1,628 (1,019–2,628); ar 1,045 (849–2,477). 15 of 15 came back as the numbered list with the speaker's words. Earlier, through `mochi try` on three structure clips: 982, 819 and 3,622 ms, the last one (prose that is not a list) returned unchanged | `python tools/polish_bench.py app/mochi.exe MODELS 5` |
 | L99 | App binary with AI formatting | `app/mochi.exe` 5,458,944 bytes (L95: 5,326,848) | `blood build --release` |
 
+### Linux build in WSL2 (a VM on this laptop, 2027-01-01)
+
+Machine for W1–W4: Ubuntu 24.04 in WSL2 (kernel-level VM, not a Linux install) on the laptop in the machine table (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), Blood 0.0.28 (#de7e0ab5), Ubuntu Clang 20.1.8, wgpu-native v29.0.1.1, Mesa lavapipe for rendering (software Vulkan, no GPU). Label every use of these rows as WSL2.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| W1 | `mochi try fixtures/en.wav` (5.35 s clip), CPU | warm engine 2,237 ms (VAD 22, encoder 1,635, decoder 529), load 882 ms; transcript equal to TinyASR's oracle | `mochi try fixtures/en.wav` |
+| W2 | Streamed vs one pass, serve protocol | `F` 1,185 ms after the end vs `T` 1,850 ms; same text and paragraphs; error paths answer | `python3 scripts/e2e.py app/mochi engine/mochi-engine MODELS OUT` |
+| W3 | Release binaries and download | `app/mochi` 6,455,800 bytes, `engine/mochi-engine` 1,334,752 bytes, `dist/mochi-linux-x64.tar.gz` 6,816,452 bytes (with `libwgpu_native.so`) | `sh scripts/linux-build.sh`, `sh scripts/package-linux.sh` |
+| W4 | Oldest glibc the binaries load on | app 2.38, engine 2.34, `libwgpu_native.so` 2.28 | `objdump -T FILE` |
+
 ### GitHub Actions runners (shared VMs, 2027-01-01)
 
 Not real machines: label every use of these rows as a GitHub runner VM. Raw: [bench/results/ci/](../bench/results/ci/). Both from `python scripts/bench.py --models models`, 3 warm clips per case, median, in the bench workflow on PR #5.
@@ -274,4 +285,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | V8: the same Windows bench on an EPYC 7763 runner, about 2× slower than V1's EPYC 9V45. |
 | 2027-01-01 | L92–L97: streaming parity and timing, the serve protocol, binary sizes, structure rules on real output, rule fuzzing. |
 | 2027-01-01 | L98–L99: AI formatting round trip to IFM (the provider and the network, not local speed), app size. |
+| 2027-01-01 | W1–W4: first Linux build, in WSL2 on this laptop: fixture transcript, streaming, sizes, glibc floor. |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |

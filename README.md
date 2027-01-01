@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | Windows 10 / 11 | **[Mochi-Setup-x64.exe](https://github.com/hatif03/mochi/releases/latest/download/Mochi-Setup-x64.exe)** (installer) or [portable zip](https://github.com/hatif03/mochi/releases/latest/download/mochi-windows-x64.zip) | 64-bit Intel or AMD with AVX2 (most PCs from 2015 on) |
 | Mac | **[Mochi-macos-arm64.dmg](https://github.com/hatif03/mochi/releases/latest/download/Mochi-macos-arm64.dmg)** | Apple Silicon, macOS 15 or later |
-| Linux | not yet | the engine builds; the app still needs a Linux keyboard hook, microphone and paste |
+| Linux | **mochi-linux-x64.tar.gz**, from the next release; until then [build it](#build-from-source) | x86-64 with AVX2, glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 on), PulseAudio or PipeWire |
 
 The installer is per-user: no admin rights, a Start menu entry, and a clean uninstall from Settings → Apps. Nothing is code-signed yet, so Windows SmartScreen asks once (**More info → Run anyway**), and on a Mac you open it once, then choose **Open Anyway** in System Settings → Privacy & Security. Check files against [SHA256SUMS.txt](https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt). More: [docs/INSTALL.md](docs/INSTALL.md).
 
@@ -180,6 +180,16 @@ Apple Silicon:
 ./scripts/mac-build.sh              # engine, app, tests
 ./scripts/package-macos.sh          # dist/Mochi.app and dist/Mochi-macos-arm64.dmg
 ```
+
+Linux (Ubuntu 24.04):
+
+```sh
+sudo sh scripts/linux-deps.sh       # Clang 20, the ui libraries, wgpu-native v29, Blood 0.0.28
+sh scripts/linux-build.sh           # engine, app, tests
+sh scripts/package-linux.sh         # dist/mochi-linux-x64.tar.gz, with install.sh inside
+```
+
+Every change runs on Windows, a Mac and Linux in CI: the build and tests, the packaged download, and [scripts/e2e.py](scripts/e2e.py), which transcribes a fixture against TinyASR's own output, checks streaming, and renders every screen offscreen (the screenshots are the job's `screens-*` artifacts). No microphone, keys or display are involved, so it also runs on a desktop without touching it.
 
 Tags `v*` build and publish every download ([release workflow](.github/workflows/release.yml)). The site in [site/](site/) deploys to GitHub Pages from `main`.
 

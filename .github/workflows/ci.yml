@@ -40,6 +40,21 @@ jobs:
         with:
           name: mochi-macos-arm64
           path: dist/Mochi-macos-arm64.dmg
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-e2e-en-ru-uk
+      - name: End to end (a fixture in, every screen out)
+        run: |
+          mkdir -p models
+          ./app/mochi helpers --models models
+          ./app/mochi fetch en-ru-uk --models models
+          python3 scripts/e2e.py app/mochi engine/mochi-engine models screens
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screens-macos
+          path: screens
 
   windows:
     name: ci (windows)
@@ -91,3 +106,55 @@ jobs:
           path: |
             dist/Mochi-Setup-x64.exe
             dist/mochi-windows-x64.zip
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-e2e-en-ru-uk
+      - name: End to end (a fixture in, every screen out)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          .\app\mochi.exe helpers --models models
+          .\app\mochi.exe fetch en-ru-uk --models models
+          python scripts/e2e.py app\mochi.exe engine\mochi-engine.exe models screens
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screens-windows
+          path: screens
+
+  linux:
+    name: ci (linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Clang 20, wgpu-native v29, Blood 0.0.28
+        run: sudo sh scripts/linux-deps.sh
+      - name: Build
+        run: sh scripts/linux-build.sh
+      - name: Offline check
+        run: sh scripts/check-offline.sh
+      - name: Pack
+        run: sh scripts/package-linux.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mochi-linux-x64
+          path: dist/mochi-linux-x64.tar.gz
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-e2e-en-ru-uk
+      - name: End to end (a fixture in, every screen out; lavapipe renders)
+        run: |
+          mkdir -p models
+          ./app/mochi helpers --models models
+          ./app/mochi fetch en-ru-uk --models models
+          python3 scripts/e2e.py app/mochi engine/mochi-engine models screens
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screens-linux
+          path: screens
