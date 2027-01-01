@@ -299,7 +299,21 @@ pub fn Rnnt.start(r: Rnnt) -> Decoding {
 }
 
 pub fn Rnnt.advance(r: Rnnt, move dec: Decoding, id: u64) -> Decoding {
-    dec.ctx.push(id)
+    dec.feed(r, id)
+    dec
+}
+
+/// Feeds token `id` to the decoder state in place. `ctx` keeps only the last `context` tokens,
+/// all that `decoder_y` reads, so a state stays the same size however long the dictation is.
+priv fn Decoding.feed(mut dec: Decoding, r: Rnnt, id: u64) {
+    if r.context > 0 {
+        if dec.ctx.len() >= r.context {
+            for k in 1u64..dec.ctx.len() { dec.ctx[k - 1] = dec.ctx[k] }
+            dec.ctx[dec.ctx.len() - 1] = id
+        } else {
+            dec.ctx.push(id)
+        }
+    }
     let y = r.decoder_y(dec.ctx)
     if r.lstm is .Some(l) {
         let x: Vec<f32> = []
@@ -312,7 +326,6 @@ pub fn Rnnt.advance(r: Rnnt, move dec: Decoding, id: u64) -> Decoding {
         for i in 0u64..r.d { y[i] = y[i] + r.lang_dec[r.lang * r.d + i] }
     }
     dec.out = r.dec_proj.apply(y)
-    dec
 }
 
 priv fn joint(ep: [f32], dp: [f32]) -> Vec<f32> {
@@ -323,7 +336,11 @@ priv fn joint(ep: [f32], dp: [f32]) -> Vec<f32> {
 
 /// Joiner logits over `ids` for one projected encoder frame `ep` and projected decoder output `dp`.
 pub fn Rnnt.logits(r: Rnnt, ep: [f32], dp: [f32]) -> Vec<f32> {
-    let h = joint(ep, dp)
+    r.logits_h(joint(ep, dp))
+}
+
+/// Joiner logits over `ids` for a joint vector `h` = `joint(ep, dp)`, for callers that also need `h`.
+priv fn Rnnt.logits_h(r: Rnnt, h: [f32]) -> Vec<f32> {
     let jd = h.len()
     let z: Vec<f32> = Vec.with_capacity(r.ids.len())
     for id in r.ids {
@@ -422,46 +439,127 @@ priv struct Hyp {
     pending: bool
 }
 
-priv fn clone_hyp(h: Hyp) -> Hyp {
-    Hyp { logp: h.logp, toks: h.toks.clone(), dec: clone_dec(h.dec), pending: h.pending }
-}
-
 priv fn same_toks(a: [u64], b: [u64]) -> bool {
     if a.len() != b.len() { return false }
     for i in 0u64..a.len() { if a[i] != b[i] { return false } }
     true
 }
 
-priv fn same_ids(a: [u64], b: [u64]) -> bool {
-    if a.len() != b.len() { return false }
-    let k: u64 = 0
-    while k < a.len() {
-        if a[k] != b[k] { return false }
-        k += 2
-    }
-    true
+/// Token histories shared by one beam search. Node `n` is a token (`id`, `frame`) after node
+/// `parent[n]`; node 0 is the empty history. A hypothesis is one node, so extending it copies
+/// nothing. `class` numbers the distinct id sequences: two hypotheses have the same ids, whatever
+/// their frames, exactly when their nodes' classes are equal.
+priv struct Trail {
+    parent: Vec<u64>
+    id: Vec<u64>
+    frame: Vec<u64>
+    class: Vec<u64>
+    classes: Map<ClassKey, u64>
 }
 
-priv fn merge_hyp(move list: Vec<Hyp>, move hy: Hyp) -> Vec<Hyp> {
-    let hit: u64 = list.len()
-    let o: u64 = 0
-    while o < list.len() {
-        if same_ids(list[o].toks, hy.toks) {
-            hit = o
-            break
+@derive(Copy, Eq, Hash)
+priv struct ClassKey {
+    parent: u64
+    id: u64
+}
+
+priv fn Trail.new() -> Trail {
+    Trail { parent: [0u64], id: [0u64], frame: [0u64], class: [0u64], classes: Map.new() }
+}
+
+/// The node for history `at` followed by token `id` at `frame`.
+priv fn Trail.push(mut tr: Trail, at: u64, id: u64, frame: u64) -> u64 {
+    let key = ClassKey { parent: tr.class[at], id: id }
+    let c = tr.classes.lookup(key) ?? 0u64
+    if c == 0 {
+        c = tr.classes.len() + 1
+        tr.classes.insert(key, c)
+    }
+    tr.parent.push(at)
+    tr.id.push(id)
+    tr.frame.push(frame)
+    tr.class.push(c)
+    tr.id.len() - 1
+}
+
+/// The (id, frame) pairs from the first token to `node`.
+priv fn Trail.pairs(tr: Trail, node: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = node
+    while n != 0 {
+        out.push(tr.frame[n])
+        out.push(tr.id[n])
+        n = tr.parent[n]
+    }
+    out.reverse()
+    out
+}
+
+/// A TDT hypothesis: its score, its last token in the trail, and the decoder state. `pending`: that
+/// token is not fed to the decoder yet.
+priv struct THyp {
+    logp: f32
+    node: u64
+    dec: Decoding
+    pending: bool
+}
+
+priv fn add_logp(a: f32, b: f32) -> f32 {
+    let hi = if a > b { a } else { b }
+    let lo = if a > b { b } else { a }
+    hi + std.f32.ln(1.0 + ta_exp(lo - hi))
+}
+
+/// Adds the hypothesis ending at `node` to `list`: its probability folds into the entry with the same
+/// ids, or it is appended with its own copy of `dec`. Copying only on append skips the copy for most
+/// candidates.
+priv fn place(mut list: Vec<THyp>, tr: Trail, node: u64, logp: f32, dec: Decoding, pending: bool) {
+    let c = tr.class[node]
+    for o in 0u64..list.len() {
+        if tr.class[list[o].node] == c {
+            list[o].logp = add_logp(list[o].logp, logp)
+            return
         }
-        o += 1
     }
-    if hit < list.len() {
-        let a = list[hit].logp
-        let b = hy.logp
-        let hi = if a > b { a } else { b }
-        let lo = if a > b { b } else { a }
-        list[hit].logp = hi + std.f32.ln(1.0 + ta_exp(lo - hi))
-        return list
+    list.push(THyp { logp: logp, node: node, dec: clone_dec(dec), pending: pending })
+}
+
+/// Feeds pending hypothesis `h` its last token, or copies the state that feed gave an earlier
+/// hypothesis with the same ids: the decoder state depends on the ids alone, and a token emitted
+/// with several durations reaches several later frames with the same history.
+priv fn feed_once(r: Rnnt, mut h: THyp, tr: Trail, mut fed: Map<u64, Decoding>, old: Map<u64, Decoding>) {
+    let c = tr.class[h.node]
+    if fed.get_view(c) is .Some(d) { h.dec = clone_dec(d) }
+    else if old.get_view(c) is .Some(d) { h.dec = clone_dec(d) }
+    else {
+        h.dec.feed(r, tr.id[h.node])
+        fed.insert(c, clone_dec(h.dec))
     }
-    list.push(move hy)
-    list
+    h.pending = false
+}
+
+/// A top-k candidate: score, index into `ids`, duration index.
+@derive(Copy)
+priv struct Cand {
+    s: f32
+    k: u64
+    d: u64
+}
+
+/// Puts `c` into `top`, kept high to low and at most `cap` long: before the first entry it beats,
+/// else last; on a tie the earlier entry stays first. Allocates nothing once `top` has grown.
+priv fn offer(mut top: Vec<Cand>, c: Cand, cap: u64) {
+    let n = top.len()
+    if cap == 0 || (n >= cap && !(c.s > top[n - 1].s)) { return }
+    let pos = for p in 0u64..n { if c.s > top[p].s { break p } } else { n }
+    top.push(c)
+    let q = n
+    while q > pos {
+        top[q] = top[q - 1]
+        q -= 1
+    }
+    top[pos] = c
+    if top.len() > cap { top.truncate(cap) }
 }
 
 priv fn log_soft(z: [f32]) -> Vec<f32> {
@@ -473,19 +571,52 @@ priv fn log_soft(z: [f32]) -> Vec<f32> {
     o
 }
 
-/// TDT beam search over tokens and durations. Returns (id, frame) pairs of the best hypothesis.
+test "the beam keeps candidates in order and tells id sequences apart" {
+    let top: Vec<Cand> = []
+    for s in [1.0f32, 3.0, 2.0, 3.0, 0.5] { offer(mut top, Cand { s: s, k: top.len(), d: 0 }, 3) }
+    // 3.0 (k 1) stays ahead of the later 3.0 (k 3); 0.5 does not beat a full list.
+    assert top.len() == 3
+    assert top[0].k == 1 && top[1].k == 3 && top[2].s == 2.0
+    offer(mut top, Cand { s: 9.0, k: 7, d: 0 }, 3)
+    assert top[0].k == 7 && top.len() == 3 && top[2].k == 3
+    let tr = Trail.new()
+    let a = tr.push(0, 5, 0)
+    let ab = tr.push(a, 6, 2)
+    let a2 = tr.push(0, 5, 1)
+    let a2b = tr.push(a2, 6, 3)
+    let ba = tr.push(tr.push(0, 6, 0), 5, 1)
+    // Same ids at other frames: one class. Other ids or order: another.
+    assert tr.class[ab] == tr.class[a2b] && tr.class[a] == tr.class[a2]
+    assert tr.class[ab] != tr.class[ba] && tr.class[a] != tr.class[ab] && tr.class[a] != 0
+    let want: Vec<u64> = [5, 1, 6, 3]
+    assert tr.pairs(a2b) == want
+    assert tr.pairs(0).is_empty()
+}
+
+/// TDT beam search. Work per frame stays flat however long the piece is: histories live in one
+/// `Trail`, same-id hypotheses are found by class, decoder states are copied only when a new
+/// hypothesis is kept, a feed is done once per id history (`feed_once`), and each frame's
+/// projection and joint vector are computed once. The result is the one the search always gave.
 priv fn Rnnt.beam_tdt(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
     if t == 0 { return [] }
     let .Some(dur) = r.dur else { return [] }
     let bsz = if beam < 1 { 1 } else { beam }
     let ed = enc.len() / t
-    let buckets: Vec<Vec<Hyp>> = []
+    let tr = Trail.new()
+    let buckets: Vec<Vec<THyp>> = []
     for _i in 0u64..t { buckets.push([]) }
-    buckets[0] = [Hyp { logp: 0.0, toks: [], dec: r.start(), pending: false }]
-    let done: Vec<Hyp> = []
+    buckets[0] = [THyp { logp: 0.0, node: 0, dec: r.start(), pending: false }]
+    let done: Vec<THyp> = []
+    let top: Vec<Cand> = Vec.with_capacity(bsz + 1)
+    let cands: Vec<Cand> = Vec.with_capacity(bsz + 1)
+    // States after a feed, by class: this 16-frame window and the one before (see `feed_once`).
+    let fed: Map<u64, Decoding> = Map.new()
+    let fed_old: Map<u64, Decoding> = Map.new()
     for i in 0u64..t {
-        let cur = buckets[i].clone()
-        buckets[i] = []
+        if i % 16 == 0 { fed_old = std.mem.replace(mut fed, Map.new()) }
+        let cur = std.mem.take(mut buckets[i])
+        if cur.len() == 0 { continue }
+        let ep = r.enc_proj.apply(enc[i * ed..(i + 1) * ed])
         for _round in 0u64..6 {
             if cur.len() == 0 { break }
             let keep = if bsz < cur.len() { bsz } else { cur.len() }
@@ -494,137 +625,49 @@ priv fn Rnnt.beam_tdt(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
                 for m in (j + 1)..cur.len() {
                     if cur[m].logp > cur[best].logp { best = m }
                 }
-                let tmp = clone_hyp(cur[j])
-                cur[j] = clone_hyp(cur[best])
-                cur[best] = tmp
+                cur.swap(j, best)
             }
-            let kept: Vec<Hyp> = []
-            for j in 0u64..keep { kept.push(clone_hyp(cur[j])) }
-            cur = kept
+            cur.truncate(keep)
             for hi in 0u64..cur.len() {
-                if cur[hi].pending {
-                    let last = cur[hi].toks[cur[hi].toks.len() - 2]
-                    let dec = clone_dec(cur[hi].dec)
-                    cur[hi].dec = r.advance(move dec, last)
-                    cur[hi].pending = false
-                }
+                if cur[hi].pending { feed_once(r, mut cur[hi], tr, mut fed, fed_old) }
             }
-            let stay: Vec<Hyp> = []
-            let ep = r.enc_proj.apply(enc[i * ed..(i + 1) * ed])
+            let stay: Vec<THyp> = []
             for hi in 0u64..cur.len() {
-                let z = r.logits(ep, cur[hi].dec.out)
                 let h = joint(ep, cur[hi].dec.out)
-                let dl = dur.apply(h)
-                let lt = log_soft(z)
-                let ld = log_soft(dl)
+                let lt = log_soft(r.logits_h(h))
+                let ld = log_soft(dur.apply(h))
                 let kk = if bsz < lt.len() { bsz } else { lt.len() }
-                let top_v: Vec<f32> = []
-                let top_k: Vec<u64> = []
-                for idx in 0u64..lt.len() {
-                    let biased = lt[idx]
-                    if top_v.len() < kk || biased > top_v[top_v.len() - 1] {
-                        let ns: Vec<f32> = []
-                        let nk: Vec<u64> = []
-                        let placed = false
-                        for p in 0u64..top_v.len() {
-                            if !placed && biased > top_v[p] {
-                                ns.push(biased)
-                                nk.push(idx)
-                                placed = true
-                            }
-                            ns.push(top_v[p])
-                            nk.push(top_k[p])
-                        }
-                        if !placed {
-                            ns.push(biased)
-                            nk.push(idx)
-                        }
-                        if ns.len() > kk {
-                            let _ = ns.pop() catch { _ => 0.0 }
-                            let _ = nk.pop() catch { _ => 0u64 }
-                        }
-                        top_v = ns
-                        top_k = nk
-                    }
-                }
-                let cand_s: Vec<f32> = []
-                let cand_k: Vec<u64> = []
-                let cand_d: Vec<u64> = []
-                for p in 0u64..top_k.len() {
-                    let k = top_k[p]
+                top.clear()
+                for idx in 0u64..lt.len() { offer(mut top, Cand { s: lt[idx], k: idx, d: 0 }, kk) }
+                cands.clear()
+                for p in 0u64..top.len() {
+                    let k = top[p].k
                     for d in 0u64..ld.len() {
                         if r.ids[k] == 0 && d == 0 { continue }
-                        let score = cur[hi].logp + top_v[p] + ld[d]
-                        if cand_s.len() < bsz || score > cand_s[cand_s.len() - 1] {
-                            let ns: Vec<f32> = []
-                            let nk: Vec<u64> = []
-                            let nd: Vec<u64> = []
-                            let placed = false
-                            for q in 0u64..cand_s.len() {
-                                if !placed && score > cand_s[q] {
-                                    ns.push(score)
-                                    nk.push(k)
-                                    nd.push(d)
-                                    placed = true
-                                }
-                                ns.push(cand_s[q])
-                                nk.push(cand_k[q])
-                                nd.push(cand_d[q])
-                            }
-                            if !placed {
-                                ns.push(score)
-                                nk.push(k)
-                                nd.push(d)
-                            }
-                            if ns.len() > bsz {
-                                let _ = ns.pop() catch { _ => 0.0 }
-                                let _ = nk.pop() catch { _ => 0u64 }
-                                let _ = nd.pop() catch { _ => 0u64 }
-                            }
-                            cand_s = ns
-                            cand_k = nk
-                            cand_d = nd
-                        }
+                        offer(mut cands, Cand { s: cur[hi].logp + top[p].s + ld[d], k: k, d: d }, bsz)
                     }
                 }
-                for q in 0u64..cand_s.len() {
-                    let id = r.ids[cand_k[q]]
-                    let d = cand_d[q]
-                    let hy = Hyp { logp: cand_s[q], toks: cur[hi].toks.clone(), dec: clone_dec(cur[hi].dec), pending: false }
-                    if id != 0 {
-                        hy.toks.push(id)
-                        hy.toks.push(i)
-                        hy.pending = true
-                    }
-                    if d == 0 { stay = merge_hyp(move stay, move hy) }
-                    else if i + d >= t { done = merge_hyp(move done, move hy) }
-                    else {
-                        let bucket = buckets[i + d].clone()
-                        buckets[i + d] = merge_hyp(move bucket, move hy)
-                    }
+                for q in 0u64..cands.len() {
+                    let c = cands[q]
+                    let id = r.ids[c.k]
+                    let node = if id != 0 { tr.push(cur[hi].node, id, i) } else { cur[hi].node }
+                    if c.d == 0 { place(mut stay, tr, node, c.s, cur[hi].dec, id != 0) }
+                    else if i + c.d >= t { place(mut done, tr, node, c.s, cur[hi].dec, id != 0) }
+                    else { place(mut buckets[i + c.d], tr, node, c.s, cur[hi].dec, id != 0) }
                 }
             }
             cur = stay
         }
         for hi in 0u64..cur.len() {
-            let hy = clone_hyp(cur[hi])
-            if hy.pending {
-                let last = hy.toks[hy.toks.len() - 2]
-                let dec = clone_dec(hy.dec)
-                hy.dec = r.advance(move dec, last)
-                hy.pending = false
-            }
-            if i + 1 >= t { done = merge_hyp(move done, move hy) }
-            else {
-                let bucket = buckets[i + 1].clone()
-                buckets[i + 1] = merge_hyp(move bucket, move hy)
-            }
+            if cur[hi].pending { feed_once(r, mut cur[hi], tr, mut fed, fed_old) }
+            if i + 1 >= t { place(mut done, tr, cur[hi].node, cur[hi].logp, cur[hi].dec, false) }
+            else { place(mut buckets[i + 1], tr, cur[hi].node, cur[hi].logp, cur[hi].dec, false) }
         }
     }
     if done.len() == 0 { return [] }
     let best: u64 = 0
     for o in 1u64..done.len() { if done[o].logp >= done[best].logp { best = o } }
-    done[best].toks.clone()
+    tr.pairs(done[best].node)
 }
 
 /// Beam search (width `beam`) over encoder frames. Returns (id, frame) pairs of the best hypothesis.
