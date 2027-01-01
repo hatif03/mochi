@@ -40,9 +40,9 @@
     <p class="lead">Hold a key, say what you mean, let go. Clean text lands wherever your cursor is: email, chat, docs, code. Your voice is turned into text on your own computer. No account, no cloud, no subscription.</p>
     <div class="actions">
       <a class="pill big" id="primary" href="#download">Download Mochi</a>
-      <a class="link" href="#download" id="other">Windows and Mac downloads</a>
+      <a class="link" href="#download" id="other">Windows, Mac and Linux downloads</a>
     </div>
-    <p class="fine" id="req">Windows 10 and 11 (64-bit) · Apple Silicon Macs · about 40 MB per language, downloaded once during setup</p>
+    <p class="fine" id="req">Windows 10 and 11 (64-bit) · Apple Silicon Macs · Linux x86-64 (preview) · about 40 MB per language, downloaded once during setup</p>
   </div>
   <div class="stage" aria-hidden="true">
     <svg class="mascot" viewBox="0 0 100 100"><use href="#mochi-light"/></svg>
@@ -183,8 +183,9 @@
     </article>
     <article id="dl-src">
       <h3>Linux and source</h3>
-      <p>Linux x86-64 with glibc 2.38 or later (Ubuntu 24.04 and newer): a tar.gz with a per-user installer, from the next release. Until then, build it from source in three commands.</p>
-      <a class="pill ghost" href="https://github.com/hatif03/mochi">Source on GitHub</a>
+      <p>Linux x86-64 with glibc 2.38 or later (Ubuntu 24.04 and newer), a preview: a tar.gz with a per-user installer. Or build it from source in three commands.</p>
+      <a class="pill" href="https://github.com/hatif03/mochi/releases/latest/download/mochi-linux-x64.tar.gz">Linux (.tar.gz)</a>
+      <a class="link" href="https://github.com/hatif03/mochi">Source on GitHub</a>
       <a class="link" href="https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a>
     </article>
   </div>
@@ -229,6 +230,7 @@
   var rel = "https://github.com/hatif03/mochi/releases/latest/download/";
   if (/Windows/.test(ua)) { b.href = rel + "Mochi-Setup-x64.exe"; b.textContent = "Download for Windows"; document.getElementById("dl-win").classList.add("here"); }
   else if (/Macintosh|Mac OS X/.test(ua)) { b.href = rel + "Mochi-macos-arm64.dmg"; b.textContent = "Download for Mac"; document.getElementById("dl-mac").classList.add("here"); }
+  else if (/Linux/.test(ua) && !/Android|CrOS/.test(ua)) { b.href = rel + "mochi-linux-x64.tar.gz"; b.textContent = "Download for Linux (preview)"; document.getElementById("dl-src").classList.add("here"); }
   // Same formula as the app: typing time minus speaking time (the app also subtracts waiting).
   var ids = ["c-words", "c-type", "c-talk"], out = document.getElementById("c-out");
   function calc() {
