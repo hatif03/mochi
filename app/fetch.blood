@@ -60,6 +60,17 @@ priv fn bundle_models_dir() -> str needs { HostIo, std.sys.Env } {
     std.path.join(home, "Library/Application Support/Mochi/models")
 }
 
+/// `name` inside `dir`, with the separator `dir` already uses: "D:\\apps\\Mochi\\models", not ".../Mochi/models".
+pub fn child_of(dir: str, name: str) -> str {
+    if dir.contains("\\") && !dir.contains("/") { return "$dir\\$name" }
+    std.path.join(dir, name)
+}
+
+test "models folder keeps the exe path separator" {
+    assert(child_of("D:\\apps\\Mochi", "models") == "D:\\apps\\Mochi\\models")
+    assert(child_of("/opt/mochi", "models") == "/opt/mochi/models")
+}
+
 pub fn models_dir() -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let env = std.sys.Env.var("MOCHI_MODELS") ?? ""
     if env.len() > 0 { return env }
@@ -67,12 +78,12 @@ pub fn models_dir() -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std
     if bundle.len() > 0 { return bundle }
     let parent = exe_dir()
     if parent.len() > 0 {
-        let beside = std.path.join(parent, "models")
+        let beside = child_of(parent, "models")
         if std.sys.Fs.exists(beside)? { return beside }
     }
     if std.sys.Fs.exists("models")? { return "models" }
     if std.sys.Fs.exists("../models")? { return "../models" }
-    if parent.len() > 0 { return std.path.join(parent, "models") }
+    if parent.len() > 0 { return child_of(parent, "models") }
     "models"
 }
 

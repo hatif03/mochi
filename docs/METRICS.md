@@ -97,7 +97,7 @@ Machine for L61–L68: HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, Intel C
 
 ### Resident engine, packaged app, downloads (2027-01-01, flow-ui)
 
-Machine for L69–L87: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Iris Xe unused, Blood 0.0.28 #905363dd, Clang 23.1.7), on mains power, other apps open. Card: [media/bench-2027-01-01-i5-1235u.png](media/bench-2027-01-01-i5-1235u.png). Raw: [bench/results/](../bench/results/).
+Machine for L69–L91: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Iris Xe unused, Blood 0.0.28 #905363dd, Clang 23.1.7), on mains power, other apps open. Card: [media/bench-2027-01-01-i5-1235u.png](media/bench-2027-01-01-i5-1235u.png). Raw: [bench/results/](../bench/results/).
 
 | ID | Metric | Value | How |
 | --- | --- | --- | --- |
@@ -120,6 +120,12 @@ Machine for L69–L87: the machine table above (HP Laptop 14s-dy5xxx, Windows 11
 | L85 | Idle CPU of the packaged app, 20 ms tick | 7.8% of one core with the window open, 8.9% hidden; engine 0.00% | `TotalProcessorTime` over 10 s, onboarded, engine loaded |
 | L86 | Same after the adaptive tick (50 ms idle, 20 ms active) | 3.3% of one core open, 4.1% hidden | same method; see `tick_ms` in `app/app.blood` |
 | L87 | Working sets at idle | app 151 MB; engine 254 MB (en-ru-uk) | `Get-Process` |
+| L88 | Clip length vs time, `fixtures/en.wav` repeated with 0.15 s gaps | 5.4 s: 1259 ms (encoder 883, decoder 334); 10.9 s: 2796 (1902, 808); 21.9 s: 7024 (4885, 1937). RTF 0.24 → 0.26 → 0.32: both halves grow faster than the audio | `mochi try CLIP`, warm |
+| L89 | One sentence, two Windows text-to-speech voices (`System.Speech`, 16 kHz) | Zira, 7.1 s: encoder 4007–4389 ms over 5 runs; David, 7.4 s: encoder 1659–1762 ms over 3 runs. ±1 LSB dither leaves Zira at 4007 ms, so the input has no denormals. Cause not found yet | `mochi try CLIP`, warm |
+| L90 | Release to text in the app, scripted: Try page, David clip (7.7 s) | 1987 ms; engine 1979 (VAD 31, encoder 1364, decoder 523) | demo build (below), the app's own `e2e_ms` |
+| L91 | Release to paste in another app, scripted: 10.6 s numbered-list clip into a RichEdit notes window | 3471 and 3475 ms; engine 3336 and 3314 ms, so the paste adds about 150 ms | same |
+
+L90 and L91 come from a throwaway build that was never committed: the hook also accepts Ctrl+Win events tagged by a script, and the microphone poll returns a text-to-speech WAV in real time. Everything after release is the shipping code. These are not a person pressing keys and talking into a microphone, so they are not the live release-to-paste number; that still needs 10 human dictations.
 
 What the app itself records per dictation (`models/mochi-history.json`, `models/mochi-stats.json`): words, audio ms, engine ms split into VAD, encoder and decoder, release-to-paste ms, device. Time saved = words × 60 / 52 WPM (average typing speed, Dhakal et al., CHI 2018) − speaking time − waiting time, floored at 0. Home shows words, time saved, speaking WPM, and the median release-to-paste of the last 20 dictations.
 
@@ -235,5 +241,6 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L46–L49: Blood tinypar probability and format match, plus wall times. |
 | 2027-01-01 | Rule added: every benchmark row must name the machine spec. Local rows attach system and RAM screenshots when possible. |
 | 2027-01-01 | L61–L68: rewrite P0 file pass, peak RAM, idle hub/overlay RAM, binary sizes, and UI screenshots. |
+| 2027-01-01 | L88–L91: clip length scaling, a voice-dependent encoder cost, first scripted release-to-text and release-to-paste. |
 | 2027-01-01 | V1–V7: first GitHub runner VM results, Windows (CPU) and macOS (Metal and `--cpu`). |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |
