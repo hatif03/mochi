@@ -1,6 +1,6 @@
 # Agent skills in this repo
 
-Product work starts at [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md) and [docs/PRD.md](docs/PRD.md). Record every new hard number in [docs/METRICS.md](docs/METRICS.md). Reuse [assets/avatar/mochi.json](assets/avatar/mochi.json).
+Product work starts at [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md) and [docs/PRD.md](docs/PRD.md). Record every new hard number in [docs/METRICS.md](docs/METRICS.md). Every benchmark row must name the machine: host, OS, CPU or chip, RAM, GPU if used, Blood version, and Clang version. Attach a screenshot of the machine and of RAM use when the measurement is local. Reuse [assets/avatar/mochi.json](assets/avatar/mochi.json).
 
 This repository publishes three Agent Skills in the open `SKILL.md` format. Canonical copies live in `.agents/skills/`.
 

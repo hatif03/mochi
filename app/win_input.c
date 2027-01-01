@@ -140,10 +140,71 @@ static void tb_send_vk(WORD vk, int up) {
     SendInput(1, &in, sizeof(INPUT));
 }
 
+static int tb_mod_held(void) {
+    return (GetAsyncKeyState(VK_CONTROL) & 0x8000) || (GetAsyncKeyState(VK_SHIFT) & 0x8000) ||
+           (GetAsyncKeyState(VK_MENU) & 0x8000) || (GetAsyncKeyState(VK_LWIN) & 0x8000) ||
+           (GetAsyncKeyState(VK_RWIN) & 0x8000);
+}
+
+static void tb_wait_mods(void) {
+    for (int i = 0; i < 100; i++) {
+        if (!tb_mod_held()) return;
+        Sleep(20);
+    }
+}
+
+uint64_t ms_foreground_app(uint8_t *dst, size_t len) {
+    HWND w = GetForegroundWindow();
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0;
+    wchar_t path[MAX_PATH];
+    DWORD n = MAX_PATH;
+    uint64_t wrote = 0;
+    if (QueryFullProcessImageNameW(h, 0, path, &n)) {
+        wchar_t *base = path;
+        for (DWORD i = 0; i < n; i++) {
+            if (path[i] == L'\\' || path[i] == L'/') base = path + i + 1;
+        }
+        int u = WideCharToMultiByte(CP_UTF8, 0, base, -1, NULL, 0, NULL, NULL);
+        if (u > 1) {
+            int copy = (u - 1) < (int)len ? (u - 1) : (int)len;
+            WideCharToMultiByte(CP_UTF8, 0, base, -1, (char *)dst, copy, NULL, NULL);
+            wrote = (uint64_t)copy;
+            for (uint64_t i = 0; i < wrote; i++) {
+                if (dst[i] >= 'A' && dst[i] <= 'Z') dst[i] = (uint8_t)(dst[i] - 'A' + 'a');
+            }
+            if (wrote > 4 && dst[wrote - 4] == '.' && dst[wrote - 3] == 'e' && dst[wrote - 2] == 'x' && dst[wrote - 1] == 'e') {
+                wrote -= 4;
+            }
+        }
+    }
+    CloseHandle(h);
+    return wrote;
+}
+
 int32_t ms_paste(void) {
-    tb_send_vk(VK_CONTROL, 0);
-    tb_send_vk('V', 0);
-    tb_send_vk('V', 1);
-    tb_send_vk(VK_CONTROL, 1);
+    tb_wait_mods();
+    uint8_t app[64];
+    uint64_t n = ms_foreground_app(app, sizeof(app));
+    int shift_insert = 0;
+    if (n == 4 && memcmp(app, "code", 4) == 0) shift_insert = 1;
+    if (n == 6 && memcmp(app, "cursor", 6) == 0) shift_insert = 1;
+    if (n == 8 && memcmp(app, "windsurf", 8) == 0) shift_insert = 1;
+    if (shift_insert) {
+        tb_send_vk(VK_SHIFT, 0);
+        tb_send_vk(VK_INSERT, 0);
+        Sleep(50);
+        tb_send_vk(VK_INSERT, 1);
+        tb_send_vk(VK_SHIFT, 1);
+    } else {
+        tb_send_vk(VK_CONTROL, 0);
+        tb_send_vk('V', 0);
+        Sleep(50);
+        tb_send_vk('V', 1);
+        tb_send_vk(VK_CONTROL, 1);
+    }
+    Sleep(50);
     return 0;
 }

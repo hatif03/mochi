@@ -8,6 +8,7 @@ pub struct SetupDoc {
     pub auto: bool = false
     pub pinned: bool = false
     pub resident: str = ""
+    pub literal: bool = false
 }
 
 pub fn setup_path(dir: str) -> str { std.path.join(dir, "mochi-setup.json") }

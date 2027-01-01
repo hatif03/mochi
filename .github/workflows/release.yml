@@ -1,0 +1,97 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM
+        run: choco install llvm -y --no-progress
+      - name: Install Blood 0.0.28
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip -OutFile blood.zip
+          Invoke-WebRequest https://github.com/anomalyco/blood/releases/download/v0.0.28/SHA256SUMS.txt -OutFile SHA256SUMS.txt
+          $want = ((Select-String -Path SHA256SUMS.txt -Pattern "blood-0.0.28-windows-x86_64.zip").Line -split "\s+")[0]
+          $got = (Get-FileHash blood.zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $want.ToLower()) { throw "Blood zip hash mismatch" }
+          $dest = Join-Path $env:RUNNER_TEMP "blood"
+          Expand-Archive blood.zip -DestinationPath $dest -Force
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter blood.exe | Select-Object -First 1
+          if (-not $exe) { throw "blood.exe missing from the Blood zip" }
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build and pack
+        shell: pwsh
+        env:
+          BLOOD_TOOLCHAIN_AUTO: "1"
+        run: |
+          cd engine
+          blood build --release -o mochi-engine
+          cd ..\app
+          blood build --release -o mochi
+          cd ..
+          .\scripts\package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochi-windows-x64
+          path: dist/mochi-windows-x64.zip
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.28
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz -o blood.tar.gz
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/SHA256SUMS.txt -o SHA256SUMS.txt
+          grep "  blood-0.0.28-macos-arm64.tar.gz$" SHA256SUMS.txt | shasum -a 256 -c
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf blood.tar.gz -C "$HOME/.local/blood"
+          BLOOD_BIN=$(find "$HOME/.local/blood" -type f -name blood | head -n 1)
+          test -n "$BLOOD_BIN"
+          echo "$(dirname "$BLOOD_BIN")" >> "$GITHUB_PATH"
+      - name: Build and pack
+        run: |
+          chmod +x scripts/mac-build.sh scripts/package-macos.sh
+          ./scripts/mac-build.sh
+          ./scripts/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mochi-macos-arm64
+          path: dist/mochi-macos-arm64.tar.gz
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib
+          root = pathlib.Path("dist")
+          rows = []
+          for p in sorted(root.rglob("mochi-*")):
+              if p.is_file():
+                  h = hashlib.sha256(p.read_bytes()).hexdigest()
+                  rows.append(f"{h}  {p.name}")
+          pathlib.Path("dist/SHA256SUMS.txt").write_text("\n".join(rows) + "\n")
+          print("\n".join(rows))
+          PY
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/**/mochi-windows-x64.zip
+            dist/**/mochi-macos-arm64.tar.gz
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

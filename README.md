@@ -1,81 +1,126 @@
 # Mochi
 
-Open-source, local-first dictation. Product requirements and agent handoff live in [docs/](docs/README.md). Start with [docs/PRD.md](docs/PRD.md) and [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md). The canonical avatar is [assets/avatar/mochi.json](assets/avatar/mochi.json).
+Local-first dictation. Hold a shortcut, speak, release, and cleaned text lands at the cursor. Audio stays on the machine.
 
-License: Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Speech engine sources live in [`engine/`](engine/). Starting Blood port referenced from [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood) by Mahimai Raja.
+Mochi is an open-source Wispr Flow alternative written in [Blood](https://blood-lang.org/). Speech uses [TinyASR](https://github.com/dkaraush/tinyasr) packs. Rewrite is local: fillers, spoken punctuation, Backtrack, lists, dictionary, and snippets.
 
-Local toolchain for an open-source, resource-efficient on-device dictation app:
+![Mochi avatar](assets/avatar/mochi.svg)
 
-- Blood 0.0.28 on `PATH` (`%LOCALAPPDATA%\Programs\Blood\bin`)
-- LLVM/Clang 23 on `PATH` (`C:\Program Files\LLVM\bin`)
-- tinyasr English pack `models/en-ru-uk.tzf` (`en`, `ru`, `uk`)
-- tinyasr Hindi pack `models/hi-mr-ur.tzf` (`hi`, `hi-Deva`, `mr`, `mr-Deva`, `ur`)
-- Shared helpers: `models/silero_vad.onnx`, `models/tinylid.bin`, `models/tinypar.tpar`
+## Download
 
-Confirm the speech stack:
+You do not need to clone this repo or install a compiler.
 
-```powershell
-cargo run --release --manifest-path tools/tinyasr-smoke/Cargo.toml -- models
-```
+| Platform | File | First launch |
+| --- | --- | --- |
+| Windows 10/11 x64 | [mochi-windows-x64.zip](https://github.com/hatif03/mochi/releases) | Unzip, run `Start Mochi.bat` |
+| Apple Silicon macOS 15+ | [mochi-macos-arm64.tar.gz](https://github.com/hatif03/mochi/releases) | Unpack, run `Start Mochi.command` |
 
-## Agent skills
+Check the zip against `SHA256SUMS.txt` on the same release. Builds are unsigned today. Full steps: [docs/INSTALL.md](docs/INSTALL.md).
 
-Portable [Agent Skills](https://agentskills.io/specification) for:
-
-- [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar) → `generate-avatar`
-- [Blood](https://blood-lang.org/) → `blood`
-- [tinyasr](https://tinyasr.net/) → `tinyasr`
-
-Any coding agent that reads `SKILL.md` can use them: Claude Code, Codex, Cursor, Devin, Copilot, Gemini CLI, and others.
-
-## Layout
-
-Canonical skills:
-
-```
-.agents/skills/generate-avatar/
-.agents/skills/blood/
-.agents/skills/tinyasr/
-```
-
-The same folders are mirrored for agents that only scan a vendor directory:
-
-- `.claude/skills`
-- `.cursor/skills`
-- `.codex/skills`
-- `.devin/skills`
-- `.github/skills`
+Until the first tagged release is published, CI artifacts on `main` are the downloadable builds.
 
 ## Use
 
-Open this folder in your agent, or copy/link the three skill directories into that agent's skills path.
+1. Allow the microphone. On a Mac, also allow Accessibility so paste can type.
+2. Add a language. English lives in the `en-ru-uk` pack. Any TinyASR code can be added later.
+3. Hold **Ctrl+Win** on Windows, or **Control+Option** on a Mac.
+4. Speak, then release. Esc cancels.
 
-User-level locations:
+The home window shows the last paste, the raw transcript, literal mode, and the dictionary. Literal mode pastes the recognizer output. Undo rewrite puts the raw transcript on the clipboard.
 
-| Agent | Path |
+Audio is 16 kHz mono. One language code runs per session. Auto language uses tinylid over the packs you installed.
+
+## Demo
+
+The home window, overlay, and setup screens use maroon `#6B1D2A` on off-white `#F6F0E8`. Screenshots from the Windows laptop used for this tree:
+
+- [Home window](docs/media/hub.png)
+- [Dictation overlay](docs/media/overlay.png)
+- [Language setup](docs/media/setup.png)
+- [Machine and RAM](docs/media/system-ram.png)
+
+A short UI walkthrough of the home window, setup, and overlay on that laptop: [docs/media/demo.mp4](docs/media/demo.mp4). Machine and RAM screenshots: [docs/media/system-ram.png](docs/media/system-ram.png), [docs/media/task-manager.png](docs/media/task-manager.png).
+
+## Privacy
+
+- No account
+- No default telemetry
+- Models download only when you add a language
+- History and dictionary stay in the local `models/` folder
+
+## Languages
+
+Setup lists every TinyASR pack in [docs/LANGUAGES.md](docs/LANGUAGES.md). Script variants stay separate (`hi` / `hi-Deva`, `zh-Hans` / `zh-Hant`). Shared helpers are Silero VAD, tinylid, and tinypar.
+
+## Benchmarks
+
+Every number lives in [docs/METRICS.md](docs/METRICS.md). A row without the machine spec is incomplete.
+
+Windows measurements in this repo were taken on:
+
+| Field | Value |
 | --- | --- |
-| Shared / Codex / Cursor | `~/.agents/skills/<name>/` |
-| Claude Code | `~/.claude/skills/<name>/` |
-| Cursor | `~/.cursor/skills/<name>/` |
-| Codex (legacy) | `~/.codex/skills/<name>/` |
+| Host | HP Laptop 14s-dy5xxx |
+| OS | Windows 11 Home, 10.0.26300 |
+| CPU | Intel Core i5-1235U, 10 cores / 12 threads |
+| GPU | Intel Iris Xe |
+| RAM | 16 GB class, 16,835,264,512 bytes reported |
+| Blood | 0.0.28 |
+| Clang | 23.1.7 |
 
-Re-link or recopy after edits with `scripts/install-user-skills.ps1` on Windows or `scripts/install-user-skills.sh` on Unix.
+Do not treat those rows as Apple Silicon results. Mac numbers belong in the ledger only after they are measured on a Mac, with that Mac's chip, RAM, and OS.
 
-## Try a skill
+## Build from source
 
-```bash
-# Avatar
-node .agents/skills/generate-avatar/scripts/validate.mjs --strict .agents/skills/generate-avatar/examples/watering-can.json
+Windows needs Blood 0.0.28, Clang 16+, MSVC, and the Windows SDK.
 
-# tinyasr models for English and Hindi
-python .agents/skills/tinyasr/scripts/fetch_models.py --pack en-ru-uk --out models
-python .agents/skills/tinyasr/scripts/fetch_models.py --pack hi-mr-ur --out models
+```powershell
+$env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Program Files\LLVM\bin;" + $env:PATH
+cd engine
+blood build --release -o mochi-engine
+cd ..\app
+blood build --release -o mochi
+.\mochi.exe
 ```
 
-Blood needs the `blood` compiler on `PATH`. The `blood` skill has install commands for macOS, Linux, and Windows.
+Apple Silicon:
 
-## Sources
+```sh
+./scripts/mac-build.sh
+./scripts/mac-debug.sh
+```
 
-- `generate-avatar` is the upstream Open Bot Avatar skill, with a bundled validator so it works outside that repo.
-- `blood` is the upstream Blood skill from https://github.com/anomalyco/blood.
-- `tinyasr` is written for agents from the tinyasr library docs, C headers, and model index. The library itself does not ship a `SKILL.md`.
+The Mac teammate path is [docs/MAC.md](docs/MAC.md). After `mac-build.sh`, the remaining work is run, permissions, and debug.
+
+Pack a download folder:
+
+```powershell
+.\scripts\package-windows.ps1
+```
+
+```sh
+./scripts/package-macos.sh
+```
+
+## Architecture
+
+Hold-to-talk → mic → VAD → optional tinylid → TinyASR pack → local rewrite → paste with clipboard restore.
+
+Windows uses WASAPI and a Ctrl+Win hook. Apple Silicon keeps the Metal encoder when it opens. Packs with LSTM, `lang_dec`, decoder conv2, or TDT decode on the CPU until those Metal pieces land. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RUNTIME.md](docs/RUNTIME.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports: [SECURITY.md](SECURITY.md).
+
+Do not send pull requests that add malware, unexpected network calls, or committed binaries.
+
+## Credits
+
+- Speech models and original engine: [TinyASR](https://github.com/dkaraush/tinyasr) by dkaraush, Apache-2.0
+- Starting Blood speech port, referenced and adapted: [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood) by Mahimai Raja
+- Silence detection: [Silero VAD](https://github.com/snakers4/silero-vad), MIT
+- Avatar format: [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar), MIT
+
+Full notices: [NOTICE](NOTICE). License: [Apache-2.0](LICENSE).
+
+This project is not affiliated with Wispr Flow.

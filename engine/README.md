@@ -13,7 +13,7 @@ cd engine
 blood build --release -o mochi-engine
 ```
 
-Windows uses the CPU encoder and CPU decoder. Apple Silicon keeps the Metal path.
+Windows uses the CPU encoder and CPU decoder. Apple Silicon opens Metal when it can. Packs with LSTM, `lang_dec`, decoder conv2, or TDT duration keep the CPU decoder. Zapformer stays on the CPU encoder. Build on a Mac with `../scripts/mac-build.sh`.
 
 ## Commands
 

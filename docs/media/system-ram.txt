@@ -1,0 +1,8 @@
+Host: HP HP Laptop 14s-dy5xxx
+OS: Microsoft Windows 11 Home Single Language 10.0.26300
+CPU: 12th Gen Intel(R) Core(TM) i5-1235U
+Cores: 10 cores, 12 threads
+RAM total: 16835264512 bytes
+RAM free: 880447488 bytes
+Mochi hub working set: 15196160 bytes
+Mochi hub private: 46620672 bytes

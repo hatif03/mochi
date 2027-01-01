@@ -1,0 +1,322 @@
+/// Local rewrite: fillers, spoken punctuation, Backtrack, lists, dictionary, snippets.
+namespace mochi
+
+@derive(std.Json)
+pub struct DictPair {
+    pub src: str = ""
+    pub dst: str = ""
+}
+
+@derive(std.Json)
+pub struct DictDoc {
+    pub words: Vec<str> = []
+    pub replacements: Vec<DictPair> = []
+    pub snippets: Vec<DictPair> = []
+}
+
+pub struct RewriteOut {
+    pub raw: str
+    pub text: str
+}
+
+pub fn dict_path(dir: str) -> str { std.path.join(dir, "mochi-dict.json") }
+
+pub fn load_dict(dir: str) -> DictDoc needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = dict_path(dir)
+    if !std.sys.Fs.exists(path)? { return DictDoc {} }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return DictDoc {}
+        std.Malformed { .. } => return DictDoc {}
+    }
+    std.json.decode<DictDoc>(text) catch { std.json.Bad { .. } => DictDoc {} }
+}
+
+pub fn save_dict(dir: str, doc: DictDoc) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_atomic(dict_path(dir), std.bytes.of_str(std.json.encode(doc)).view_of())?
+}
+
+priv fn collapse_ws(s: str) -> str {
+    let out = ""
+    let gap = false
+    for c in s.chars() {
+        let u: u32 = c
+        if u == 10 {
+            if out.len() > 0 && !out.ends_with("\n") { out.push("\n") }
+            gap = false
+        } else if u == 32 || u == 9 || u == 13 {
+            gap = out.len() > 0 && !out.ends_with("\n")
+        } else {
+            if gap { out.push(" ") }
+            gap = false
+            std.text.push_char(mut out, c)
+        }
+    }
+    out.trim().clone()
+}
+
+priv fn words_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in collapse_ws(s).split("\n") {
+        for w in line.split(" ") {
+            if w.len() > 0 { out.push(w.clone()) }
+        }
+    }
+    out
+}
+
+priv fn join_words(ws: [str]) -> str {
+    let out = ""
+    for i in 0u64..ws.len() {
+        if i > 0 { out.push(" ") }
+        out.push(ws[i])
+    }
+    out
+}
+
+priv fn bare(w: str) -> str {
+    let s = std.text.lower(w)
+    let out = ""
+    for c in s.chars() {
+        let u: u32 = c
+        if std.text.is_alphanumeric(c) || u == 45 { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+priv fn is_filler(w: str) -> bool {
+    let b = bare(w)
+    b == "um" || b == "uh" || b == "er" || b == "ah" || b == "hmm" || b == "mm" || b == "uhhuh"
+}
+
+priv fn spoken_mark(a: str, b: str) -> Option<str> {
+    if a == "new" && b == "line" { return .Some("\n") }
+    if a == "new" && b == "paragraph" { return .Some("\n\n") }
+    if a == "question" && b == "mark" { return .Some("?") }
+    if a == "exclamation" && (b == "mark" || b == "point") { return .Some("!") }
+    if a == "full" && b == "stop" { return .Some(".") }
+    .None
+}
+
+priv fn one_mark(w: str) -> Option<str> {
+    if w == "period" || w == "dot" { return .Some(".") }
+    if w == "comma" { return .Some(",") }
+    if w == "colon" { return .Some(":") }
+    if w == "semicolon" { return .Some(";") }
+    .None
+}
+
+priv fn apply_spoken(ws: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < ws.len() {
+        let a = bare(ws[i])
+        if i + 1 < ws.len() {
+            let b = bare(ws[i + 1])
+            if spoken_mark(a, b) is .Some(m) {
+                out.push(m)
+                i += 2
+                continue
+            }
+        }
+        if one_mark(a) is .Some(m) {
+            out.push(m)
+        } else {
+            out.push(ws[i].clone())
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn drop_fillers(ws: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < ws.len() {
+        if is_filler(ws[i]) { i += 1; continue }
+        if i + 1 < ws.len() && bare(ws[i]) == "you" && bare(ws[i + 1]) == "know" {
+            i += 2
+            continue
+        }
+        out.push(ws[i].clone())
+        i += 1
+    }
+    out
+}
+
+priv fn find_phrase(ws: [str], a: str, b: str) -> Option<u64> {
+    if ws.len() < 2 { return .None }
+    for i in 0u64..ws.len() - 1 {
+        if bare(ws[i]) == a && bare(ws[i + 1]) == b { return .Some(i) }
+    }
+    .None
+}
+
+priv fn apply_backtrack(ws: Vec<str>) -> Vec<str> {
+    if find_phrase(ws, "scratch", "that") is .Some(i) {
+        let out: Vec<str> = []
+        for k in i + 2..ws.len() { out.push(ws[k].clone()) }
+        return out
+    }
+    if find_phrase(ws, "never", "mind") is .Some(i) {
+        let out: Vec<str> = []
+        for k in i + 2..ws.len() { out.push(ws[k].clone()) }
+        return out
+    }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < ws.len() {
+        if bare(ws[i]) == "actually" && out.len() > 0 && i + 1 < ws.len() {
+            out.clear()
+            i += 1
+            continue
+        }
+        out.push(ws[i].clone())
+        i += 1
+    }
+    out
+}
+
+priv fn ordinal_n(w: str) -> u64 {
+    let b = bare(w)
+    if b == "first" { return 1 }
+    if b == "second" { return 2 }
+    if b == "third" { return 3 }
+    if b == "fourth" { return 4 }
+    if b == "fifth" { return 5 }
+    0
+}
+
+priv fn apply_lists(text: str) -> str {
+    let ws = words_of(text)
+    let hits: Vec<u64> = []
+    let nums: Vec<u64> = []
+    for i in 0u64..ws.len() {
+        let n = ordinal_n(ws[i])
+        if n > 0 {
+            hits.push(i)
+            nums.push(n)
+        }
+    }
+    if hits.len() < 2 { return text.clone() }
+    let sequential = true
+    for k in 1u64..nums.len() {
+        if nums[k] != nums[k - 1] + 1 { sequential = false }
+    }
+    if !sequential { return text.clone() }
+    let out = ""
+    if hits[0] > 0 {
+        for i in 0u64..hits[0] {
+            if i > 0 { out.push(" ") }
+            out.push(ws[i])
+        }
+        out.push("\n")
+    }
+    for k in 0u64..hits.len() {
+        let start = hits[k] + 1
+        let end = if k + 1 < hits.len() { hits[k + 1] } else { ws.len() }
+        out.push("${nums[k]}. ")
+        let item = ""
+        for i in start..end {
+            if item.len() > 0 { item.push(" ") }
+            item.push(ws[i])
+        }
+        let trimmed = cap_first(item.trim())
+        if trimmed.len() > 0 {
+            out.push(trimmed)
+            if !trimmed.ends_with(".") && !trimmed.ends_with("?") && !trimmed.ends_with("!") { out.push(".") }
+        }
+        if k + 1 < hits.len() { out.push("\n") }
+    }
+    out
+}
+
+priv fn replace_word(text: str, src: str, dst: str) -> str {
+    if src.len() == 0 { return text.clone() }
+    let ws = words_of(text)
+    let want = std.text.lower(src)
+    let out: Vec<str> = []
+    for w in ws {
+        if std.text.lower(bare(w)) == want || std.text.lower(w) == want {
+            out.push(dst.clone())
+        } else {
+            out.push(w.clone())
+        }
+    }
+    join_words(out)
+}
+
+priv fn apply_dict(text: str, doc: DictDoc) -> str {
+    let out = text.clone()
+    for p in doc.replacements { out = replace_word(out, p.src, p.dst) }
+    for p in doc.snippets { out = replace_word(out, p.src, p.dst) }
+    for w in doc.words {
+        if w.len() == 0 { continue }
+        out = replace_word(out, w, w)
+    }
+    out
+}
+
+priv fn tidy_marks(s: str) -> str {
+    let t = s.replace(" .", ".").replace(" ,", ",").replace(" ?", "?").replace(" !", "!").replace(" :", ":").replace(" ;", ";")
+    t.replace("\n ", "\n").trim().clone()
+}
+
+priv fn cap_first(s: str) -> str {
+    if s.len() == 0 { return s.clone() }
+    let out = ""
+    let i: u64 = 0
+    for c in s.chars() {
+        if i == 0 { std.text.push_char(mut out, std.text.upper_char(c)) } else { std.text.push_char(mut out, c) }
+        i += 1
+    }
+    out
+}
+
+pub fn rewrite_text(raw: str, doc: DictDoc, literal: bool) -> RewriteOut {
+    let cleaned = raw.trim().clone()
+    if literal || cleaned.len() == 0 {
+        return RewriteOut { raw: cleaned.clone(), text: cleaned }
+    }
+    let ws = drop_fillers(apply_spoken(words_of(cleaned)))
+    let kept = apply_backtrack(ws)
+    let joined = join_words(kept)
+    let listed = apply_lists(joined)
+    let named = apply_dict(listed, doc)
+    let tidy = cap_first(tidy_marks(named))
+    RewriteOut { raw: cleaned, text: tidy }
+}
+
+test "rewrite drops fillers" {
+    let r = rewrite_text("um please call uh Stella", DictDoc {}, false)
+    assert r.text == "Please call Stella"
+}
+
+test "rewrite spoken punctuation" {
+    let r = rewrite_text("hello comma world period", DictDoc {}, false)
+    assert r.text == "Hello, world."
+}
+
+test "rewrite backtrack scratch that" {
+    let r = rewrite_text("meet on Tuesday scratch that Wednesday at noon", DictDoc {}, false)
+    assert r.text == "Wednesday at noon"
+}
+
+test "rewrite numbered list" {
+    let r = rewrite_text("There are three things we need to ship this week. First finish the pricing page. Second get legal to sign off. Third tell support about the Monday slip.", DictDoc {}, false)
+    assert r.text.contains("1. Finish the pricing page.")
+    assert r.text.contains("2. Get legal to sign off.")
+    assert r.text.contains("3. Tell support about the Monday slip.")
+}
+
+test "rewrite dictionary replacement" {
+    let doc = DictDoc { replacements: [DictPair { src: "mochi", dst: "Mochi" }] }
+    let r = rewrite_text("open mochi now", doc, false)
+    assert r.text.contains("Mochi")
+}
+
+test "literal rewrite keeps raw" {
+    let r = rewrite_text("um hello", DictDoc {}, true)
+    assert r.text == "um hello"
+    assert r.raw == "um hello"
+}

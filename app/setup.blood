@@ -21,14 +21,21 @@ pub struct SetupState {
     pub models: str = "models"
     pub avatar: str = "Mochi"
     pub packs: Vec<str> = []
+    pub literal: bool = false
 }
 
-pub fn avatar_path() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn avatar_path() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     if std.sys.Fs.exists("../assets/avatar/mochi.json")? { return "../assets/avatar/mochi.json" }
+    if std.sys.Fs.exists("assets/avatar/mochi.json")? { return "assets/avatar/mochi.json" }
+    let parent = exe_dir()
+    if parent.len() > 0 {
+        let beside = std.path.join(parent, "assets/avatar/mochi.json")
+        if std.sys.Fs.exists(beside)? { return beside }
+    }
     "assets/avatar/mochi.json"
 }
 
-pub fn load_avatar_name() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn load_avatar_name() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let path = avatar_path()?
     if !std.sys.Fs.exists(path)? { return "Mochi" }
     let text = std.sys.Fs.read_text(path) catch {
@@ -38,7 +45,7 @@ pub fn load_avatar_name() -> str needs { std.sys.Fs } fails { std.sys.IoError } 
     if text.contains("\"id\":\"mochi\"") || text.contains("\"id\": \"mochi\"") { "Mochi" } else { "Mochi" }
 }
 
-pub fn setup_from_disk(dir: str) -> SetupState needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn setup_from_disk(dir: str) -> SetupState needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let doc = refresh_setup(dir)?
     SetupState {
         status: if doc.langs.len() == 0 { "Add a language to download its pack." } else { "Installed ${doc.langs.len()} codes. Resident pack: ${doc.resident}." },
@@ -50,6 +57,7 @@ pub fn setup_from_disk(dir: str) -> SetupState needs { std.sys.Fs } fails { std.
         models: dir.clone(),
         avatar: load_avatar_name()?,
         packs: disk_packs(dir)?,
+        literal: doc.literal,
     }
 }
 
@@ -66,21 +74,30 @@ priv fn persist(s: SetupState) -> () needs { std.sys.Fs } fails { std.sys.IoErro
         auto: s.auto,
         pinned: s.pinned,
         resident: s.resident.clone(),
+        literal: s.literal,
     })?
 }
 
 pub fn setup_draw(s: SetupState, mut v: ui.View<SetupMsg>) {
-    v.col("root", ui.Box.col(10.0).with_pad_all(16.0).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
-        v.text("title", "${s.avatar} setup", ui.StyleId.none())
-        v.text("hint", "Search by name or code. Script variants stay separate.", ui.StyleId.none())
-        v.field("query", "Search", s.query, ui.FieldSpec {}, |move q| -> SetupMsg { SetupMsg.Query { q } })
+    let page = v.style(page_style())
+    let title = v.style(title_style())
+    let mute = v.style(mute_style())
+    let body = v.style(body_style())
+    let btn = v.style(btn_style())
+    let ghost = v.style(ghost_btn_style())
+    let card = v.style(card_style())
+    let field = v.style(field_style())
+    v.col("root", ui.Box.col(10.0).with_style(page).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
+        v.text("title", "${s.avatar} setup", title)
+        v.text("hint", "Search by name or code. Script variants stay separate. Close this window when a language is ready.", mute)
+        v.field("query", "Search", s.query, ui.FieldSpec { style: field }, |move q| -> SetupMsg { SetupMsg.Query { q } })
         v.row("helpers", ui.Box.row(8.0)) { mut v =>
-            v.button("helpers", "Download helpers", SetupMsg.Helpers)
-            v.button("auto", if s.auto { "Auto: on" } else { "Auto: off" }, SetupMsg.ToggleAuto)
-            v.button("pin", if s.pinned { "Pinned packs: on" } else { "Pinned packs: off" }, SetupMsg.TogglePin)
+            v.button_styled("helpers", "Download helpers", btn, SetupMsg.Helpers)
+            v.button_styled("auto", if s.auto { "Auto: on" } else { "Auto: off" }, ghost, SetupMsg.ToggleAuto)
+            v.button_styled("pin", if s.pinned { "Pinned packs: on" } else { "Pinned packs: off" }, ghost, SetupMsg.TogglePin)
         }
-        v.text("status", s.status, ui.StyleId.none())
-        v.text("default", "Default: ${s.default_lang}", ui.StyleId.none())
+        v.text("status", s.status, body)
+        v.text("default", "Default: ${s.default_lang}", body)
         v.scroll("list", ui.Box.fill()) { mut v =>
             v.col("rows", ui.Box.col(6.0)) { mut v =>
                 let ix: u64 = 0
@@ -89,14 +106,14 @@ pub fn setup_draw(s: SetupState, mut v: ui.View<SetupMsg>) {
                         let code = p.codes[i].clone()
                         let name = p.names[i].clone()
                         if row_match(s.query, name, code) {
-                            v.col_at("lang", ix, ui.Box.col(4.0)) { mut v =>
+                            v.col_at("lang", ix, ui.Box.col(4.0).with_style(card)) { mut v =>
                                 let ready = s.packs.contains(p.id)
-                                v.text("label-$ix", "$name ($code) · ${p.id}", ui.StyleId.none())
+                                v.text("label-$ix", "$name ($code) · ${p.id}", body)
                                 v.row("acts-$ix", ui.Box.row(8.0)) { mut v =>
                                     if ready {
-                                        v.button("use-$ix", "Use $code", SetupMsg.SetDefault { code: code.clone() })
+                                        v.button_styled("use-$ix", "Use $code", btn, SetupMsg.SetDefault { code: code.clone() })
                                     } else {
-                                        v.button("add-$ix", "Add $code", SetupMsg.Add { code: code.clone() })
+                                        v.button_styled("add-$ix", "Add $code", ghost, SetupMsg.Add { code: code.clone() })
                                     }
                                 }
                             }
@@ -178,5 +195,6 @@ priv fn SetupState.as_doc(s: SetupState) -> SetupDoc {
         auto: s.auto,
         pinned: s.pinned,
         resident: s.resident.clone(),
+        literal: s.literal,
     }
 }

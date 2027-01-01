@@ -1,8 +1,7 @@
 namespace mochi
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi                         language setup window\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers                 download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE      download helpers plus that pack\n  mochi dictate                 overlay: hold Ctrl+Win to dictate, release to paste
-  mochi dictate-cli             same loop in the terminal\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
+    std.sys.Stdio.eprintln("usage:\n  mochi                         home window after setup, else language setup\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers                 download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE      download helpers plus that pack\n  mochi setup                   language setup window\n  mochi hub                     home window\n  mochi dictate                 overlay: hold the talk shortcut, release to paste\n  mochi dictate-cli             same loop in the terminal\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
     2
 }
 
@@ -71,14 +70,18 @@ priv fn first_code(pack: str) -> str {
 priv fn run_ui() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, ui.WindowHost } fails { std.sys.IoError } {
     let dir = models_dir()?
     let state = setup_from_disk(dir)?
-    ui.app.run("Mochi setup", 720.0, 640.0, state, setup_draw, setup_on)
+    ui.app.run("Mochi setup", 760.0, 680.0, state, setup_draw, setup_on)
 }
 
-priv fn run_home() -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost, HostIo } fails { HostError, std.sys.IoError } {
+priv fn run_home() -> u8 needs { http.Client, HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } fails { HostError, std.sys.IoError } {
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
-    if doc.langs.len() == 0 || !helpers_ready(dir)? { return run_ui()? }
-    dictate_overlay()?
+    if doc.langs.len() == 0 || !helpers_ready(dir)? {
+        let _ = run_ui()?
+        let again = refresh_setup(dir)?
+        if again.langs.len() == 0 || !helpers_ready(dir)? { return 0 }
+    }
+    run_hub()?
 }
 
 priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost, HostIo } fails { FetchError, HostError, std.sys.IoError } {
@@ -92,6 +95,7 @@ priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, s
             cmd_fetch(a[1])?
         }
         "setup" => run_ui()?
+        "hub" => run_hub()?
         "dictate" => dictate_overlay()?
         "dictate-cli" => dictate_loop()?
         "dictate-file" => {

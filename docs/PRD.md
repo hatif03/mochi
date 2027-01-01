@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Product | Mochi |
-| Status | Requirements. No application binary yet |
+| Status | Windows app runs on the development laptop. Apple Silicon sources are ready for a Mac debug pass |
 | Date | 2027-01-01 |
 | License | Apache-2.0. See repository `LICENSE` and `NOTICE` |
 | Platforms v1 | Windows 10/11 x64 and Apple Silicon macOS 15+ |

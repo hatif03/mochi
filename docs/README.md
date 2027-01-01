@@ -14,6 +14,8 @@ This folder is the product memory for Mochi. Read it before changing speech, UI,
 | [METRICS.md](METRICS.md) | Hard numbers ledger. Append every new measurement here |
 | [AGENT_HANDOFF.md](AGENT_HANDOFF.md) | What already happened, what to do next, and how to resume |
 | [AVATAR.md](AVATAR.md) | Canonical Mochi avatar JSON and validation command |
+| [INSTALL.md](INSTALL.md) | Download and first launch without cloning |
+| [MAC.md](MAC.md) | Apple Silicon build, run, and debug checklist |
 
 Avatar files live in `assets/avatar/`.
 

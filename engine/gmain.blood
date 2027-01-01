@@ -326,12 +326,13 @@ priv fn cmd_transcribe_vad(a: [str], vad_path: str, timing: bool, lang: str, for
     let vad = Vad.load(std.sys.Fs.read(vad_path)?)?
     let (d, cpu0) = open_run(force_cpu)?
     let cpu = cpu0 || m.is_zap()
+    let cpu_dec = cpu || !r.gpu_ready()
     d.prof = (std.sys.Env.var("TA_KPROF") ?? "").len() > 0
     let g: Option<GEnc> = .None
     let gd: Option<GDec> = .None
     if !cpu {
-        gd = .Some(GDec.upload(mut d, r)?)
         if m.zip is .Some(zm) { g = .Some(GEnc.upload_b(mut d, zm, 3200, 1)?) }
+        if !cpu_dec { gd = .Some(GDec.upload(mut d, r)?) }
     }
     let t1 = std.perf.now_ns()
     let x = read_wav(std.sys.Fs.read(a[2])?)?
@@ -340,7 +341,7 @@ priv fn cmd_transcribe_vad(a: [str], vad_path: str, timing: bool, lang: str, for
     let vs = VadStream.new(x.len() / FR, on, off)
     vad.advance(mut vs, x, 1250)
     let t2 = std.perf.now_ns()
-    let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: vs, cpu: cpu, enc: m, lang: li, has_eou: has }
+    let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: vs, cpu: cpu, cpu_dec: cpu_dec, enc: m, lang: li, has_eou: has }
     let lines = transcribe_pieces(mut e, mut d, pieces, x, 4)?
     let t3 = std.perf.now_ns()
     let outs = ""
@@ -411,7 +412,8 @@ priv fn cmd_transcribe(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, 
     let pieces = tz.pieces.clone()
     let (d, cpu0) = open_run(cpu_flag)?
     let cpu = cpu0 || m.is_zap()
-    let gd: Option<GDec> = if cpu { .None } else { .Some(GDec.upload(mut d, r)?) }
+    let cpu_dec = cpu || !r.gpu_ready()
+    let gd: Option<GDec> = if cpu_dec { .None } else { .Some(GDec.upload(mut d, r)?) }
     let t1 = std.perf.now_ns()
     let x = read_wav(std.sys.Fs.read(a[2])?)?
     let fb = Fbank.new()
@@ -475,7 +477,7 @@ priv fn cmd_transcribe(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, 
     }
     let t3 = std.perf.now_ns()
     let toks: Vec<Vec<u64>> = []
-    if cpu {
+    if cpu_dec {
         let off: u64 = 0
         let tot: u64 = 0
         for te in frames { tot += te }
@@ -578,13 +580,14 @@ priv fn cmd_live(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.sy
     let vad = Vad.load(std.sys.Fs.read(vad_path)?)?
     let (d, cpu0) = open_run(cpu_flag)?
     let cpu = cpu0 || m.is_zap()
+    let cpu_dec = cpu || !r.gpu_ready()
     let g: Option<GEnc> = .None
     let gd: Option<GDec> = .None
     if !cpu {
-        gd = .Some(GDec.upload(mut d, r)?)
         if m.zip is .Some(zm) { g = .Some(GEnc.upload_b(mut d, zm, 3200, 1)?) }
+        if !cpu_dec { gd = .Some(GDec.upload(mut d, r)?) }
     }
-    let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: VadStream.new(0, on, off), cpu: cpu, enc: m, lang: li, has_eou: has }
+    let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: VadStream.new(0, on, off), cpu: cpu, cpu_dec: cpu_dec, enc: m, lang: li, has_eou: has }
     let s = Live.new(move e, move pieces, 4, !zero)
     let tty = !events && std.sys.Stdio.is_tty(2i32)
     if tty { std.sys.Stdio.eprintln("listening (ready in ${secs(std.perf.now_ns() - t0)} s)") }

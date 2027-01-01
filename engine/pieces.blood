@@ -137,6 +137,7 @@ pub struct Engine {
     pub vad: Vad
     pub vs: VadStream
     pub cpu: bool
+    pub cpu_dec: bool
     pub enc: SpeechEnc
     pub lang: LangInfo
     pub has_eou: bool
@@ -182,7 +183,7 @@ pub fn Engine.head_on(mut e: Engine, mut d: Dev, enc: [f32], te: u64) -> f32 nee
     if te == 0 { return -1.0 }
     let t0 = std.perf.now_ns()
     let ids: Vec<u64> = []
-    if e.cpu {
+    if e.cpu_dec {
         let tf = e.r.greedy_t(enc, te)
         for k in 0u64..tf.len() / 2 { ids.push(tf[2 * k]) }
     } else {
@@ -206,7 +207,7 @@ pub fn Engine.search(mut e: Engine, mut d: Dev, enc: [f32], te: u64, beam: u64) 
     if te == 0 { return [] }
     let t0 = std.perf.now_ns()
     let r: Vec<u64> = []
-    if e.cpu {
+    if e.cpu_dec {
         r = e.r.beam_t(enc, te, beam)
     } else {
         let .Some(gd) = e.gd else { fail GpuError { message: "GPU decoder is not loaded" } }
@@ -364,7 +365,7 @@ pub fn transcribe_pieces(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], bea
     if frames.len() > 0 {
         let t0 = std.perf.now_ns()
         let tfs: Vec<Vec<u64>> = []
-        if e.cpu {
+        if e.cpu_dec {
             let off: u64 = 0
             let tot: u64 = 0
             for te in frames { tot += te }

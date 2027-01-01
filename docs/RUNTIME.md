@@ -36,7 +36,7 @@ The starting Blood port is optimized for Apple Silicon Metal. This development m
 
 ### Apple Silicon
 
-Keep the Metal path. Do not replace it with the CPU encoder. After language-index work, re-run the 608 s style bench if a clip is available, and record it.
+Keep the Metal path. Do not replace it with the CPU encoder. Packs that are not `gpu_ready` still use the Metal encoder when it opens, and the CPU decoder. After language-index work, re-run the 608 s style bench if a clip is available, and record it with the Mac spec. See [MAC.md](MAC.md).
 
 Blood UI uses `ui` / `ui.app`. Mic stays AVFoundation. Paste uses Accessibility + clipboard fallback.
 

@@ -1,0 +1,65 @@
+/// Mochi colors: maroon on off-white, used by the hub and overlay.
+namespace mochi
+
+pub fn maroon() -> ui.Color { ui.Color.srgb(107u8, 29u8, 42u8, 1.0) }
+pub fn maroon_deep() -> ui.Color { ui.Color.srgb(74u8, 18u8, 28u8, 1.0) }
+pub fn offwhite() -> ui.Color { ui.Color.srgb(246u8, 240u8, 232u8, 1.0) }
+pub fn cream() -> ui.Color { ui.Color.srgb(255u8, 250u8, 244u8, 1.0) }
+pub fn ink() -> ui.Color { ui.Color.srgb(42u8, 28u8, 30u8, 1.0) }
+pub fn mute() -> ui.Color { ui.Color.srgb(122u8, 96u8, 98u8, 1.0) }
+
+pub fn page_style() -> ui.Style {
+    ui.Style.plain().with_bg(offwhite()).with_color(ink()).with_pad_all(18.0)
+}
+
+pub fn card_style() -> ui.Style {
+    ui.Style.plain().with_bg(cream()).with_color(ink()).with_radius(16.0).with_pad_all(14.0).with_border(1.0, maroon())
+}
+
+pub fn hero_style() -> ui.Style {
+    ui.Style.plain().with_bg(maroon()).with_color(offwhite()).with_radius(18.0).with_pad_all(18.0)
+}
+
+pub fn overlay_style() -> ui.Style {
+    ui.Style.plain().with_bg(maroon()).with_color(offwhite()).with_radius(20.0).with_pad_all(16.0)
+}
+
+pub fn title_style() -> ui.Style {
+    ui.Style.plain().with_color(maroon()).with_font(ui.Font.sized(22.0, 0u8))
+}
+
+pub fn hero_title_style() -> ui.Style {
+    ui.Style.plain().with_color(offwhite()).with_font(ui.Font.sized(22.0, 0u8))
+}
+
+pub fn hero_body_style() -> ui.Style { ui.Style.plain().with_color(offwhite()) }
+
+pub fn hero_mute_style() -> ui.Style { ui.Style.plain().with_color(cream()) }
+
+pub fn body_style() -> ui.Style { ui.Style.plain().with_color(ink()) }
+
+pub fn mute_style() -> ui.Style { ui.Style.plain().with_color(mute()) }
+
+pub fn chip_style() -> ui.Style {
+    ui.Style.plain().with_bg(maroon()).with_color(offwhite()).with_radius(12.0).with_pad_xy(10.0, 4.0)
+}
+
+pub fn chip_text_style() -> ui.Style {
+    ui.Style.plain().with_color(maroon()).with_font(ui.Font.sized(16.0, 0u8))
+}
+
+pub fn field_style() -> ui.Style {
+    ui.Style.plain().with_bg(cream()).with_color(ink()).with_radius(10.0).with_pad_xy(10.0, 6.0).with_border(1.0, maroon())
+}
+
+pub fn btn_style() -> ui.Style {
+    ui.Style.plain().with_bg(maroon()).with_color(offwhite()).with_radius(10.0).with_pad_xy(12.0, 6.0).with_hover_bg(maroon_deep()).with_pressed_bg(maroon_deep())
+}
+
+pub fn ghost_btn_style() -> ui.Style {
+    ui.Style.plain().with_bg(cream()).with_color(maroon()).with_radius(10.0).with_pad_xy(12.0, 6.0).with_border(1.0, maroon()).with_hover_bg(offwhite()).with_pressed_bg(offwhite())
+}
+
+pub fn hero_btn_style() -> ui.Style {
+    ui.Style.plain().with_bg(offwhite()).with_color(maroon()).with_radius(10.0).with_pad_xy(12.0, 6.0).with_hover_bg(cream()).with_pressed_bg(cream())
+}

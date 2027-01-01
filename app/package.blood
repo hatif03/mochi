@@ -17,6 +17,12 @@ Package {
             c_flags: ["-O2"]
             libs: ["ole32", "winmm", "user32"]
         }
+        macos: Link {
+            c_sources: ["metal_bridge.m", "mac_input.m"]
+            include_dirs: ["."]
+            c_flags: ["-fobjc-arc", "-O2", "-Wall"]
+            frameworks: ["Metal", "Foundation", "AVFoundation", "AppKit", "ApplicationServices", "Carbon"]
+        }
     }
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }

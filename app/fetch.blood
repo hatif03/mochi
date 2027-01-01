@@ -20,10 +20,23 @@ pub fn resolve_pack(arg: str) -> Option<str> {
     pack_for(arg)
 }
 
+pub fn exe_dir() -> str needs { std.sys.Env } {
+    let args = std.os.args()
+    if args.len() == 0 { return "" }
+    std.path.parent(args[0]) ?? ""
+}
+
 pub fn models_dir() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let env = std.sys.Env.var("MOCHI_MODELS") ?? ""
     if env.len() > 0 { return env }
+    let parent = exe_dir()
+    if parent.len() > 0 {
+        let beside = std.path.join(parent, "models")
+        if std.sys.Fs.exists(beside)? { return beside }
+    }
+    if std.sys.Fs.exists("models")? { return "models" }
     if std.sys.Fs.exists("../models")? { return "../models" }
+    if parent.len() > 0 { return std.path.join(parent, "models") }
     "models"
 }
 

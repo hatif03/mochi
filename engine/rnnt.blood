@@ -198,6 +198,11 @@ pub fn Rnnt.set_lang(mut r: Rnnt, k: u64) {
     r.ids = r.lang_ids[i].clone()
 }
 
+/// Metal RNN-T still lacks LSTM, lang_dec, decoder conv2, and TDT. Those packs decode on the CPU.
+pub fn Rnnt.gpu_ready(r: Rnnt) -> bool {
+    r.lstm.is_none() && r.lang_dec.len() == 0 && r.conv2.is_none() && r.dur.is_none()
+}
+
 priv fn grouped_conv(r: Rnnt, rows: [f32], k: u64) -> Vec<f32> {
     let d = r.d
     let y: Vec<f32> = Vec.with_capacity(d)

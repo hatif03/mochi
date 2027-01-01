@@ -24,6 +24,9 @@ Build Mochi: a local-first, open-source Wispr Flow alternative. The shipping app
 - License: Apache-2.0 (`LICENSE`, `NOTICE`)
 - Setup app: `app/` (`mochi catalog`, `mochi fetch`, `mochi helpers`, setup window)
 - Windows dictation: WASAPI mic, Ctrl+Win hold-to-talk, overlay, clipboard paste
+- Rewrite P0, hub GUI, maroon/off-white theme
+- Mac sources, `scripts/mac-build.sh`, `docs/MAC.md`
+- Download docs, CONTRIBUTING, SECURITY, CI workflows
 
 Starting Blood port referenced from [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood) by Mahimai Raja. See `NOTICE`.
 
@@ -45,7 +48,7 @@ C:\Program Files\LLVM\bin
 3. Select language from `--lang` / setup, not index 0. After load, trust the pack language list.
 4. Metal is Apple-only. Windows uses the CPU encoder and CPU decoder first. GPU on Windows is a later DirectCompute / HLSL or Vulkan path.
 5. One language code per session. Unknown language: tinylid, then restrict candidates to packs the user installed.
-6. After every performance change, append a row to `docs/METRICS.md` with machine, command, and raw numbers.
+6. After every performance change, append a row to `docs/METRICS.md` with the full machine spec, command, and raw numbers. Attach a screenshot of the system and of RAM use when the measurement is local.
 7. Reuse `assets/avatar/mochi.json`. Do not generate a second mascot.
 8. Develop in `engine/` and `app/`. Do not keep developing in `tinyasr.blood/`.
 
@@ -82,13 +85,19 @@ python tools/pack_census.py
 
 ## Mac friend checklist
 
-- Build `engine/` with Blood 0.0.28 on Apple Silicon macOS 15+.
-- Run Metal transcribe/live on the shared WAV fixtures.
-- After decoder parity, confirm `en`, `ru`, `hi` language selection on Metal.
-- Run `ja.tzf` with `fixtures/ja.wav` on the Mac CPU path (`--lang ja`, `ja-Hira`, `ja-Kana`). Metal Zapformer is not ported yet.
-- Confirm mic permission, Accessibility paste, overlay, hotkey.
-- Windows already has WASAPI, Ctrl+Win, overlay, and clipboard paste. Port the same loop with AVFoundation and an event tap.
-- Record wall clock, peak RAM, transcript diff versus TinyASR Rust and versus previous Mochi Mac build.
+The Mac sources are already in the tree. Build once, then run and debug. See [MAC.md](MAC.md).
+
+```sh
+./scripts/mac-build.sh
+./scripts/mac-debug.sh
+```
+
+- Confirm mic permission, Accessibility paste, overlay, Control+Option hotkey.
+- Compare fixtures to `fixtures/oracle/`.
+- Run Metal and `--cpu` on the same WAV.
+- Japanese stays on the CPU encoder until Metal Zapformer lands.
+- Packs with LSTM, `lang_dec`, conv2, or TDT use the CPU decoder.
+- Record wall clock, peak RAM, and the Mac model, chip, RAM, macOS, Blood, and Clang in [METRICS.md](METRICS.md).
 - Do not claim a speed win unless the ledger has the new Mac numbers.
 
 ## Current engine status
@@ -101,14 +110,17 @@ Blood tinypar (`engine/para.blood`) matches TinyASR break probabilities and the 
 
 Language setup lives in `app/`. The catalog lists all 38 census packs. `mochi fetch` downloads `.tzf.gz` plus helpers over HTTPS (`http` + `tls.awslc`), gunzips with `std.compress.gzip`, and writes `models/`. The setup window searches by name or code, adds a missing pack, and stores default language, Auto, pin, and the resident pack in `models/mochi-setup.json`. First HTTPS pack download on this laptop: `vi.tzf` 41,179,177 bytes in 4.924 s (METRICS L51).
 
-Windows dictation is in `app/`. WASAPI captures 16 kHz mono (`micprobe`, METRICS L57–L58). Hold Ctrl+Win to record, release to transcribe with `mochi-engine transcribe --cpu --vad` and paste. `dictate-file fixtures/en.wav` matches the English oracle and copies the transcript (METRICS L59). The overlay shows Mochi, the language chip, and hold-to-talk status (METRICS L60). Mac overlay, mic, and Accessibility paste stay on the friend's machine.
+Windows dictation is in `app/`. WASAPI captures 16 kHz mono (`micprobe`, METRICS L57–L58). Hold Ctrl+Win to record, release to transcribe and paste. Rewrite P0 drops fillers, applies spoken punctuation, Backtrack, lists, dictionary, and snippets. `dictate-file fixtures/en.wav` matches the English oracle after rewrite (METRICS L62). The hub is the default window after setup (METRICS L64, L68).
 
-Still open: rewrite P0. The Metal GPU decoder still runs the older RNN-T path without LSTM, `lang_dec`, or TDT; CPU is the Windows path. Friend should re-check Metal after those GPU ports, and run the Japanese fixture on the Mac CPU path.
+Mac sources are in `app/mac_input.m` and `app/metal_bridge.m`. The teammate builds with `scripts/mac-build.sh` and debugs with `scripts/mac-debug.sh`.
+
+Still open: Metal GPU decoder LSTM, `lang_dec`, and TDT; Metal Zapformer; live spoken-utterance latency.
 
 ## Do not claim yet
 
 - That Mochi is faster than Wispr Flow, Handy, or TinyASR on this Windows laptop
 - That Blood is faster than TinyASR Rust on Windows
-- End-to-end dictation latency until the app shell is measured
+- End-to-end spoken dictation latency until a live utterance is timed
+- Any Apple Silicon speed number until a Mac run is in the ledger
 
 Published Apple Silicon numbers from the starting Blood port README may be cited as upstream results, labeled as M4 / not this machine.

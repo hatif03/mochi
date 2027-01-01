@@ -7,24 +7,33 @@ pub enum DictateMsg { Tick }
 pub struct DictateState {
     pub status: str = "Hold Ctrl+Win to talk"
     pub last: str = ""
+    pub raw: str = ""
     pub lang: str = "en"
     pub models: str = "models"
     pub avatar: str = "Mochi"
     pub holding: bool = false
+    pub literal: bool = false
     pub samples: Vec<f32> = []
 }
 
 pub fn dictate_draw(s: DictateState, mut v: ui.View<DictateMsg>) {
-    v.col("hud", ui.Box.col(8.0).with_pad_all(14.0).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
-        v.text("name", s.avatar, ui.StyleId.none())
-        v.text("lang", "Language: ${s.lang}", ui.StyleId.none())
-        v.text("status", s.status, ui.StyleId.none())
-        if s.last.len() > 0 { v.text("last", s.last, ui.StyleId.none()) }
-        v.text("hint", "Release to paste. Esc cancels.", ui.StyleId.none())
+    let page = v.style(overlay_style())
+    let title = v.style(hero_title_style())
+    let chip = v.style(hero_title_style())
+    let body = v.style(hero_body_style())
+    let mute = v.style(hero_mute_style())
+    v.col("hud", ui.Box.col(8.0).with_style(page).with_size(ui.Sizing.Fill, ui.Sizing.Fill)) { mut v =>
+        v.row("top", ui.Box.row(8.0)) { mut v =>
+            v.text("name", s.avatar, title)
+            v.text("lang", s.lang, chip)
+        }
+        v.text("status", s.status, body)
+        if s.last.len() > 0 { v.text("last", s.last, body) }
+        v.text("hint", "Release to paste. Esc cancels.", mute)
     }
 }
 
-priv fn finish_hold(mut s: DictateState) needs { HostIo, std.sys.Fs, std.sys.Process } {
+priv fn finish_hold(mut s: DictateState) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     mic_stop()
     s.holding = false
     if s.samples.len() < 1600 {
@@ -37,23 +46,26 @@ priv fn finish_hold(mut s: DictateState) needs { HostIo, std.sys.Fs, std.sys.Pro
     write_wav16(wav, s.samples.view_of()) catch {
         std.sys.IoError { path: p, .. } => { s.status = "cannot write $p"; s.samples.clear(); return }
     }
-    let text = transcribe_wav(s.models, wav, s.lang) catch {
+    let raw = transcribe_wav(s.models, wav, s.lang) catch {
         HostError { message: m } => { s.status = m; s.samples.clear(); return }
         std.sys.IoError { path: p, .. } => { s.status = "cannot use $p"; s.samples.clear(); return }
     }
-    let trimmed = text.trim()
-    s.last = trimmed.clone()
+    let done = finish_text(s.models, raw.trim(), s.lang, s.literal) catch {
+        HostError { message: m } => { s.status = m; s.samples.clear(); return }
+        std.sys.IoError { path: p, .. } => { s.status = "cannot use $p"; s.samples.clear(); return }
+    }
+    s.raw = done.raw.clone()
+    s.last = done.text.clone()
     s.samples.clear()
-    if trimmed.len() == 0 {
+    if done.text.len() == 0 {
         s.status = "Heard no speech"
         return
     }
-    clipboard_set(trimmed) catch { HostError { message: m } => { s.status = m; return } }
-    paste_clipboard() catch { HostError { message: m } => { s.status = m; return } }
+    paste_text("${done.text} ") catch { HostError { message: m } => { s.status = m; return } }
     s.status = "Pasted"
 }
 
-pub fn dictate_on(mut s: DictateState, move msg: DictateMsg, mut cmds: ui.Cmds<DictateMsg>) needs { HostIo, std.sys.Fs, std.sys.Process } {
+pub fn dictate_on(mut s: DictateState, move msg: DictateMsg, mut cmds: ui.Cmds<DictateMsg>) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     match move msg {
         DictateMsg.Tick => {
             let ev = hook_poll()
@@ -80,7 +92,7 @@ pub fn dictate_on(mut s: DictateState, move msg: DictateMsg, mut cmds: ui.Cmds<D
     let _ = cmds
 }
 
-pub fn dictate_overlay() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, ui.WindowHost } fails { HostError, std.sys.IoError } {
+pub fn dictate_overlay() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } fails { HostError, std.sys.IoError } {
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
     if doc.langs.len() == 0 { fail HostError { message: "add a language in setup first" } }
@@ -90,6 +102,8 @@ pub fn dictate_overlay() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.
         lang: doc.default_lang.clone(),
         models: dir,
         avatar: load_avatar_name()?,
+        literal: doc.literal,
+        status: "Hold the talk shortcut",
     }
     let r = ui.app.Runner.open<ui.app.Main, DictateMsg>()
     defer r.close()
@@ -97,7 +111,7 @@ pub fn dictate_overlay() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.
     let opened = false
     while !r.should_exit() {
         r.sh.clear()
-        r.sh.window(ui.app.MAIN, "Mochi", 360.0, 180.0)
+        r.sh.window(ui.app.MAIN, "Mochi", 420.0, 168.0)
         r.sh.every("tick", std.time.millis(20), DictateMsg.Tick)
         r.reconcile_windows()
         if !opened {

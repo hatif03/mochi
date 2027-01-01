@@ -1,6 +1,6 @@
 # Mochi architecture
 
-Date: 2027-01-01. Status: engine CPU path, language setup, and Windows dictation run on this laptop; rewrite P0 is next.
+Date: 2027-01-01. Status: engine CPU path, language setup, Windows dictation, rewrite P0, hub UI, and Mac sources are in the tree. Apple Silicon still needs a Mac run.
 
 ## Thesis
 

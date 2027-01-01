@@ -24,4 +24,10 @@ __pycache__/
 .env.*
 engine/*.pdb
 engine/*.exe
+dist/
+*.zip
+app/models/
+models/dictate.wav
+models/rewrite.txt
+models/mochi-dict.json
 

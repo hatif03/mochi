@@ -2,7 +2,9 @@
 
 Every performance, size, accuracy, or memory claim about Mochi must land here first. Label the source. Do not mix published upstream numbers with measurements from this laptop.
 
-How to add a row: date, machine, command, metric, value, source. If a number is a target, say `target`. If it was not measured, say `unmeasured`.
+**Rule:** every benchmark or memory row must name the machine. Include host, OS and version, CPU or chip, RAM, GPU if the run used one, Blood version, and Clang version. Point at the machine table in this file or write the spec in the row. If a number is a target, say `target`. If it was not measured, say `unmeasured`. When the measurement is local, attach a screenshot of the machine spec and of RAM use under `docs/media/` and link it from the row.
+
+How to add a row: date, machine, command, metric, value, source.
 
 ## This machine
 
@@ -82,8 +84,18 @@ How to add a row: date, machine, command, metric, value, source. If a number is 
 | L58 | App mic record, 2 s | 32,480 samples; WAV 65,004 bytes | `app/mochi.exe record 2 models/micprobe.wav` |
 | L59 | `dictate-file fixtures/en.wav` vs oracle | match; clipboard held the transcript; 7.086 s engine / 7.224 s wall | `app/mochi.exe dictate-file fixtures/en.wav` with `--vad` |
 | L60 | Dictation overlay window | opened; showed Mochi, `en`, hold Ctrl+Win | `app/mochi.exe dictate` |
+| L61 | `app/` rewrite tests | 15 passed | `blood test` in `app/` on this laptop |
+| L62 | `dictate-file fixtures/en.wav` after rewrite P0 | rewritten text matches the English oracle as one line; raw kept the two engine lines; clipboard 14.071 s; wall 14.856 s | `app/mochi.exe dictate-file fixtures/en.wav`; machine table above; [system-ram.png](media/system-ram.png) |
+| L63 | Peak RAM during L62 | `mochi.exe` 58,773,504 bytes; `mochi-engine.exe` 301,162,496 bytes | sampled every 50 ms |
+| L64 | Idle hub working set | 130,744,320 bytes | `app/mochi.exe` home window, no pack loaded in-process; [task-manager.png](media/task-manager.png) |
+| L65 | Idle overlay working set | 126,480,384 bytes | `app/mochi.exe dictate` |
+| L66 | `mochi.exe` release size | 5,379,072 bytes | `blood build --release -o mochi` in `app/` |
+| L67 | `mochi-engine.exe` release size | 1,363,456 bytes | `blood build --release -o mochi-engine` in `engine/` |
+| L68 | Hub / setup / overlay UI | opened; maroon on off-white; literal toggle changed the chip | [hub.png](media/hub.png), [setup.png](media/setup.png), [overlay.png](media/overlay.png) |
 
-Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency, idle RAM of a Mochi process, WER, Metal decoder on Apple Silicon.
+Machine for L61–L68: HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, Intel Core i5-1235U, 16,835,264,512 bytes RAM, Intel Iris Xe, Blood 0.0.28, Clang 23.1.7. Screenshots: [media/system-ram.png](media/system-ram.png), [media/task-manager.png](media/task-manager.png).
+
+Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency after a spoken utterance, WER, Metal decoder on Apple Silicon.
 
 ## Published upstream: tinyasr.blood
 
@@ -173,3 +185,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L30–L37: Japanese Zapformer CPU match and fixture size. |
 | 2027-01-01 | L38–L45: Blood tinylid top-1 match on five fixtures, restrict-to-installed, and wall times. |
 | 2027-01-01 | L46–L49: Blood tinypar probability and format match, plus wall times. |
+| 2027-01-01 | Rule added: every benchmark row must name the machine spec. Local rows attach system and RAM screenshots when possible. |
+| 2027-01-01 | L61–L68: rewrite P0 file pass, peak RAM, idle hub/overlay RAM, binary sizes, and UI screenshots. |

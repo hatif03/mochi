@@ -1,13 +1,24 @@
 /// Windows hold-to-talk: Ctrl+Win records, release transcribes with the engine, then paste.
 namespace mochi
 
-pub fn engine_path() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn engine_path() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let parent = exe_dir()
+    if parent.len() > 0 {
+        let win = std.path.join(parent, "mochi-engine.exe")
+        if std.sys.Fs.exists(win)? { return win }
+        let unix = std.path.join(parent, "mochi-engine")
+        if std.sys.Fs.exists(unix)? { return unix }
+    }
     if std.sys.Fs.exists("../engine/mochi-engine.exe")? { return "../engine/mochi-engine.exe" }
     if std.sys.Fs.exists("engine/mochi-engine.exe")? { return "engine/mochi-engine.exe" }
+    if std.sys.Fs.exists("../engine/mochi-engine")? { return "../engine/mochi-engine" }
+    if std.sys.Fs.exists("engine/mochi-engine")? { return "engine/mochi-engine" }
+    if std.sys.Fs.exists("mochi-engine.exe")? { return "mochi-engine.exe" }
+    if std.sys.Fs.exists("mochi-engine")? { return "mochi-engine" }
     "../engine/mochi-engine.exe"
 }
 
-pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { std.sys.Fs, std.sys.Process } fails { HostError, std.sys.IoError } {
+pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
     let pack = resolve_pack(lang) ?? ""
     if pack.len() == 0 { fail HostError { message: "no pack for $lang" } }
     let model = std.path.join(dir, pack_file_name(pack))
@@ -18,7 +29,6 @@ pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { std.sys.Fs, 
     cmd.args.push(wav.clone())
     cmd.args.push("--lang")
     cmd.args.push(lang.clone())
-    cmd.args.push("--cpu")
     cmd.args.push("--vad")
     cmd.args.push(vad.clone())
     let out = std.sys.Process.run(cmd) catch {
@@ -26,6 +36,33 @@ pub fn transcribe_wav(dir: str, wav: str, lang: str) -> str needs { std.sys.Fs, 
         std.sys.Nonzero { .. } => fail HostError { message: "engine transcribe failed" }
     }
     out.stdout
+}
+
+pub fn para_text(dir: str, text: str, lang: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
+    if std.text.char_count(text) < 300 { return text.clone() }
+    let model = std.path.join(dir, "tinypar.tpar")
+    if !std.sys.Fs.exists(model)? { return text.clone() }
+    let path = std.path.join(dir, "rewrite.txt")
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
+    let cmd = std.sys.command(engine_path()?)
+    cmd.args.push("para")
+    cmd.args.push(model.clone())
+    cmd.args.push(path.clone())
+    cmd.args.push("--lang")
+    cmd.args.push(lang.clone())
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { path: p, .. } => fail HostError { message: "cannot run engine at $p" }
+        std.sys.Nonzero { .. } => fail HostError { message: "engine para failed" }
+    }
+    out.stdout.trim().clone()
+}
+
+pub fn finish_text(dir: str, raw: str, lang: str, literal: bool) -> RewriteOut needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { HostError, std.sys.IoError } {
+    let doc = load_dict(dir)?
+    let rewritten = rewrite_text(raw, doc, literal)
+    if literal { return rewritten }
+    let text = para_text(dir, rewritten.text, lang)?
+    RewriteOut { raw: rewritten.raw, text: text }
 }
 
 priv fn record_until_release() -> Vec<f32> needs { HostIo } {
@@ -65,13 +102,12 @@ pub fn dictate_loop() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Std
                 let wav = std.path.join(dir, "dictate.wav")
                 write_wav16(wav, samples.view_of())?
                 let t0 = std.perf.now_ns()
-                let text = transcribe_wav(dir, wav, doc.default_lang)?.trim()
+                let raw = transcribe_wav(dir, wav, doc.default_lang)?.trim()
+                let done = finish_text(dir, raw, doc.default_lang, doc.literal)?
+                let text = done.text
                 let ms = (std.perf.now_ns() - t0) / 1000000
                 std.sys.Stdio.write_out(std.bytes.of_str("$text\n(${ms} ms)\n"))?
-                if text.len() > 0 {
-                    clipboard_set(text)?
-                    paste_clipboard()?
-                }
+                if text.len() > 0 { paste_text("$text ")? }
             }
         }
         std.time.sleep(std.time.millis(15))
@@ -82,9 +118,11 @@ pub fn dictate_file(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
     let t0 = std.perf.now_ns()
-    let text = transcribe_wav(dir, wav, doc.default_lang)?.trim()
+    let raw = transcribe_wav(dir, wav, doc.default_lang)?.trim()
+    let done = finish_text(dir, raw, doc.default_lang, doc.literal)?
+    let text = done.text
     let ms = (std.perf.now_ns() - t0) / 1000000
-    std.sys.Stdio.write_out(std.bytes.of_str("$text\n"))?
+    std.sys.Stdio.write_out(std.bytes.of_str("raw: ${done.raw}\n$text\n"))?
     clipboard_set(text)?
     std.sys.Stdio.write_out(std.bytes.of_str("clipboard ${ms} ms\n"))?
     0
