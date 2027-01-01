@@ -2,21 +2,37 @@
 /// then paste; and one WAV to the clipboard.
 namespace mochi
 
+/// The engine, or "" when there is none where it may be (see `engine_candidates`).
 pub fn engine_path() -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let parent = exe_dir()
-    if parent.len() > 0 {
-        let win = std.path.join(parent, "mochi-engine.exe")
-        if std.sys.Fs.exists(win)? { return win }
-        let unix = std.path.join(parent, "mochi-engine")
-        if std.sys.Fs.exists(unix)? { return unix }
+    for p in engine_candidates(exe_dir()) {
+        if std.sys.Fs.exists(p)? { return p.clone() }
     }
-    if std.sys.Fs.exists("../engine/mochi-engine.exe")? { return "../engine/mochi-engine.exe" }
-    if std.sys.Fs.exists("engine/mochi-engine.exe")? { return "engine/mochi-engine.exe" }
-    if std.sys.Fs.exists("../engine/mochi-engine")? { return "../engine/mochi-engine" }
-    if std.sys.Fs.exists("engine/mochi-engine")? { return "engine/mochi-engine" }
-    if std.sys.Fs.exists("mochi-engine.exe")? { return "mochi-engine.exe" }
-    if std.sys.Fs.exists("mochi-engine")? { return "mochi-engine" }
-    "../engine/mochi-engine.exe"
+    ""
+}
+
+/// Where the engine may be, given the app's folder: beside the app when installed, else in the
+/// `engine` folder beside `app` in a checkout. Never the working folder: a program someone left
+/// there must not run as the engine.
+pub fn engine_candidates(app_dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if app_dir.is_empty() { return out }
+    let dirs: Vec<str> = [app_dir.clone()]
+    let up = dir_of(app_dir)
+    if !up.is_empty() { dirs.push(std.path.join(up, "engine")) }
+    for d in dirs {
+        out.push(std.path.join(d, "mochi-engine.exe"))
+        out.push(std.path.join(d, "mochi-engine"))
+    }
+    out
+}
+
+test "the engine is looked for beside the app, never in the working folder" {
+    let win = engine_candidates("D:\\mochi\\app")
+    assert win[0] == "D:\\mochi\\app/mochi-engine.exe"
+    assert win[2] == "D:\\mochi/engine/mochi-engine.exe"
+    assert engine_candidates("/opt/mochi/app")[3] == "/opt/mochi/engine/mochi-engine"
+    assert engine_candidates("").is_empty()
+    assert engine_candidates("C:").len() == 2
 }
 
 /// One recording through a resident engine, as the app does it: the reply, or one saying why there
