@@ -616,6 +616,18 @@ priv fn deliver(mut s: AppState, text: str, raw: str, r: ServeReply, model: str)
     if bad.len() > 0 { s.status = "Cannot write $bad" }
 }
 
+/// The grey line under a dictation (`long` on History, short on Home): only what was measured,
+/// so an entry with no app or timing, such as one from an older file, shows no "app" or "0 ms".
+pub fn item_meta(it: HistoryItem, long: bool) -> str {
+    let parts: Vec<str> = []
+    if it.app.len() > 0 { parts.push(it.app.clone()) }
+    parts.push(it.lang.clone())
+    if long { parts.push("${human_secs(it.audio_ms)} audio") } else { parts.push("${it.words} words") }
+    if long && it.engine_ms > 0 { parts.push("engine ${it.engine_ms} ms") }
+    if it.e2e_ms > 0 { parts.push(if long { "paste ${it.e2e_ms} ms" } else { "${it.e2e_ms} ms" }) }
+    std.text.join(parts, " · ")
+}
+
 pub fn human_secs(ms: u64) -> str {
     let tenths = (ms + 50) / 100
     "${tenths / 10}.${tenths % 10} s"
@@ -1651,7 +1663,7 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
             let it = s.hist.items[i].clone()
             v.col_at("it", i, ui.Box.col(4.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
                 v.text_box("x", it.text, ui.Sizing.Fill, ui.Sizing.Hug, body)
-                v.text("m", "${if it.app.len() > 0 { it.app.clone() } else { "app" }} · ${it.lang} · ${it.words} words · ${it.e2e_ms} ms", faint)
+                v.text("m", item_meta(it, false), faint)
             }
         }
     }
@@ -1691,7 +1703,7 @@ priv fn draw_history(s: AppState, mut v: ui.View<Msg>) {
         v.row_at("it", i, ui.Box.row(12.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug).with_align(ui.Align.Center)) { mut v =>
             v.col("c", ui.Box.col(4.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
                 v.text_box("x", it.text, ui.Sizing.Fill, ui.Sizing.Hug, body)
-                v.text("m", "${if it.app.len() > 0 { it.app.clone() } else { "app" }} · ${it.lang} · ${human_secs(it.audio_ms)} audio · engine ${it.engine_ms} ms · paste ${it.e2e_ms} ms", faint)
+                v.text("m", item_meta(it, true), faint)
             }
             v.button_styled("copy", "Copy", small, Msg.Copy { ix: i })
             v.button_styled("del", "Delete", small, Msg.RemoveItem { ix: i })
@@ -2205,6 +2217,15 @@ test "only a key-shaped clipboard is saved as a key" {
     assert !key_shaped("sk-one\nsk-two")
     assert key_hint("sk-proj-abc123XYZ") == "3XYZ"
     assert key_hint("IFM-short") == "(saved)"
+}
+
+test "a dictation's grey line shows only what was measured" {
+    let it = HistoryItem { app: "Notepad", lang: "en", audio_ms: 13850, words: 21, engine_ms: 2400, e2e_ms: 3100 }
+    assert item_meta(it, true) == "Notepad · en · 13.9 s audio · engine 2400 ms · paste 3100 ms"
+    assert item_meta(it, false) == "Notepad · en · 21 words · 3100 ms"
+    let bare = HistoryItem { lang: "ar", audio_ms: 5380, words: 11 }
+    assert item_meta(bare, true) == "ar · 5.4 s audio"
+    assert item_meta(bare, false) == "ar · 11 words"
 }
 
 test "talk keys per platform" {
