@@ -2154,10 +2154,16 @@ priv fn app_run(dir: str, background: bool, mut k: Kids) -> u8 needs { HostIo, s
         }
         let now = std.perf.now_ns()
         if shot_ready == 0 && (s.eng.ready || s.onboarding) { shot_ready = now }
-        if shot.len() > 0 && ((shot_ready > 0 && now - shot_ready > 1000000000) || now - shot_start > 30000000000) {
-            r.with_window(Win.Main) { mut w => let _ = w.screenshot(std.path.join(shot, "main.png")) }
-            r.with_window(Win.Bar) { mut w => let _ = w.screenshot(std.path.join(shot, "bar.png")) }
-            break
+        let late = now - shot_start > 30000000000
+        if shot.len() > 0 && ((shot_ready > 0 && now - shot_ready > 1000000000) || late) {
+            // A window that has not drawn a frame yet cannot be saved, and a Mac compiling its
+            // shaders for the first time can take over a second: try again next pass, until 30 s.
+            let saved = false
+            r.with_window(Win.Main) { mut w => saved = w.screenshot(std.path.join(shot, "main.png")) }
+            if saved || late {
+                r.with_window(Win.Bar) { mut w => let _ = w.screenshot(std.path.join(shot, "bar.png")) }
+                break
+            }
         }
     }
     if s.holding { mic_stop() }
