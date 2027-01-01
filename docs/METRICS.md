@@ -144,6 +144,15 @@ What the app itself records per dictation (`models/mochi-history.json`, `models/
 
 CI runs `scripts/bench.py` on GitHub's `windows-latest` and `macos-latest` (Apple Silicon, Metal and `--cpu`) runners and writes the table to the job summary. Those are shared VMs: label them as such and never mix them into the laptop rows.
 
+### AI formatting, a network call (2027-01-01)
+
+Machine for L98–L99: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Blood 0.0.28 #905363dd, Clang 23.1.7), over this laptop's internet connection. L98 is mostly the provider's model and the network, not this computer: never compare it with the local rows or call it local speed.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L98 | `mochi polish` to IFM, `IFM/Jais-3-MoVA-36B-A4B`, through the system curl: a spoken three-item list (Settings' test sentence, and the same list in Hindi and in Arabic), 5 runs each | en median 1,151 ms (826–1,525); hi 1,628 (1,019–2,628); ar 1,045 (849–2,477). 15 of 15 came back as the numbered list with the speaker's words. Earlier, through `mochi try` on three structure clips: 982, 819 and 3,622 ms, the last one (prose that is not a list) returned unchanged | `python tools/polish_bench.py app/mochi.exe MODELS 5` |
+| L99 | App binary with AI formatting | `app/mochi.exe` 5,458,944 bytes (L95: 5,326,848) | `blood build --release` |
+
 ### GitHub Actions runners (shared VMs, 2027-01-01)
 
 Not real machines: label every use of these rows as a GitHub runner VM. Raw: [bench/results/ci/](../bench/results/ci/). Both from `python scripts/bench.py --models models`, 3 warm clips per case, median, in the bench workflow on PR #5.
@@ -264,4 +273,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | V1–V7: first GitHub runner VM results, Windows (CPU) and macOS (Metal and `--cpu`). |
 | 2027-01-01 | V8: the same Windows bench on an EPYC 7763 runner, about 2× slower than V1's EPYC 9V45. |
 | 2027-01-01 | L92–L97: streaming parity and timing, the serve protocol, binary sizes, structure rules on real output, rule fuzzing. |
+| 2027-01-01 | L98–L99: AI formatting round trip to IFM (the provider and the network, not local speed), app size. |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |

@@ -120,7 +120,7 @@ Linux desktop, mobile clients, encrypted sync, meeting notetaker, MCP, team dict
 TinyASR already emits punctuation and capitalization. Flow's advantage is intent. Mochi therefore splits rewrite into two local stages:
 
 1. **Rules (v1, Blood):** fillers, spoken punctuation, list detection, dictionary, snippets, surrounding-text casing, tinypar paragraphs
-2. **Optional local rewrite model (P1):** Backtrack and tone when rules are not enough. If the rewrite exceeds ~2 s, paste the rule output and keep the raw text
+2. **Optional model rewrite (shipped as AI formatting):** lists, paragraphs and corrections when rules are not enough, from a model the user picks with their own key (OpenAI, Anthropic, Gemini, OpenRouter, Ollama, or any OpenAI-compatible server). Off by default; text only, never audio. If it fails, looks wrong, or takes over 15 s, paste the rule output and keep the raw text
 
 Always keep the raw transcript. If rewrite fails, paste the raw transcript.
 
@@ -208,7 +208,7 @@ Track in [METRICS.md](METRICS.md).
 
 ## 15. Open decisions
 
-- Whether v1 rewrite includes a local LLM or ships rules-only
+- Sign-in instead of a pasted key: ChatGPT sign-in is not open to other apps; OpenRouter's OAuth (PKCE) sign-in is the candidate
 - GPU API on Windows: DirectCompute/HLSL vs Vulkan compute
 - App license (engine pieces are Apache-2.0; confirm before first public release)
 

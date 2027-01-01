@@ -61,7 +61,6 @@ pub enum Msg {
     AiProvider { id: str }
     AiUrl { q: str }
     AiModel { q: str }
-    AiKey { q: str }
     AiSaveKey
     AiRemoveKey
     AiTest
@@ -177,8 +176,6 @@ pub struct AppState {
     /// What the tray menu last heard about the bar.
     pub tray_hidden: bool = false
     pub ai: AiJob = AiJob {}
-    /// The key being pasted into Settings, until Save seals it away.
-    pub ai_key: str = ""
     /// What the last Settings test said.
     pub ai_note: str = ""
 }
@@ -1042,13 +1039,12 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
             s.setup.ai_model = q
             save(mut s)
         }
-        Msg.AiKey { q } => { s.ai_key = q }
         Msg.AiSaveKey => {
-            let key = s.ai_key.trim().clone()
-            if key.len() == 0 { s.ai_note = "Paste a key first."; return }
+            // Straight from the clipboard, so the key is never drawn on screen or in a recording.
+            let key = clipboard_get().trim().clone()
+            if !key_shaped(key) { s.ai_note = "Copy your API key first, then press this again."; return }
             secret_put(key_path(s.models), key) catch { HostError { message: m } => { s.ai_note = m; return } }
             s.setup.ai_key_hint = key_hint(key)
-            s.ai_key = ""
             s.ai_note = "Key saved."
             save(mut s)
         }
@@ -1102,8 +1098,12 @@ pub fn privacy_lines(s: AppState) -> Vec<str> {
     out.push("Dictionary: ${s.dict.words.len()} words and ${s.dict.replacements.len()} replacements.")
     out.push("Recordings: deleted as soon as they are turned into text.")
     out.push(if s.windows { "Clipboard: a dictation is there only for the paste, and stays out of clipboard history and cloud sync." } else { "Clipboard: a dictation is there only for the paste, marked so clipboard managers skip it." })
-    out.push("Network: only to download language packs from Hugging Face. No account, no telemetry.")
-    if ai_ready(s.setup) { out.push("AI formatting: the text of each dictation, never the audio, goes to ${ai_host(s.setup)} with your key.") }
+    if ai_ready(s.setup) {
+        out.push("Network: language packs from Hugging Face, and AI formatting. No account, no telemetry.")
+        out.push("AI formatting: the text of each dictation, never the audio, goes to ${ai_host(s.setup)} with your key.")
+    } else {
+        out.push("Network: only to download language packs from Hugging Face. No account, no telemetry.")
+    }
     if s.unreadable.len() > 0 { out.push("Kept because Mochi could not read them: ${std.text.join(s.unreadable, ", ")}.") }
     out
 }
@@ -1847,6 +1847,11 @@ pub fn key_hint(key: str) -> str {
     key[key.floor_char_boundary(key.len() - 4)..key.len()].clone()
 }
 
+/// A clipboard that holds one token, not a sentence or a page someone copied by mistake.
+pub fn key_shaped(key: str) -> bool {
+    key.len() >= 8 && key.len() <= 4096 && !key.contains(" ") && !key.contains("\n") && !key.contains("\t")
+}
+
 pub fn ai_privacy(s: AppState) -> str {
     let kept = if s.windows { "The key is sealed by Windows for your account." } else { "The key is kept in your Keychain." }
     "When this is on, the text of each dictation, never the audio, goes to ${ai_host(s.setup)} and comes back formatted. If the model fails or takes over 15 s, Mochi pastes its own version. $kept"
@@ -1885,8 +1890,8 @@ priv fn draw_ai(s: AppState, mut v: ui.View<Msg>) {
             }
         } else {
             v.row("key", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
-                v.field("f", "Paste your ${p.name} API key", s.ai_key, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.AiKey { q } })
-                v.button_styled("save", "Save key", on, Msg.AiSaveKey)
+                v.text_box("l", if p.id == "custom" { "Copy the server's API key, if it needs one" } else { "Copy your ${p.name} API key" }, ui.Sizing.Fill, ui.Sizing.Hug, body)
+                v.button_styled("save", "Paste key", on, Msg.AiSaveKey)
             }
             if p.key_page.len() > 0 { v.text_box("kp", "Make a key at ${p.key_page}.", ui.Sizing.Fill, ui.Sizing.Hug, faint) }
         }
@@ -2168,6 +2173,15 @@ pub fn run_app(background: bool) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, 
         }
         .Err(_) => app_loop(dir, background)
     }
+}
+
+test "only a key-shaped clipboard is saved as a key" {
+    assert key_shaped("sk-proj-abc123XYZ")
+    assert !key_shaped("short")
+    assert !key_shaped("remember to buy milk")
+    assert !key_shaped("sk-one\nsk-two")
+    assert key_hint("sk-proj-abc123XYZ") == "3XYZ"
+    assert key_hint("IFM-short") == "(saved)"
 }
 
 test "talk keys per platform" {

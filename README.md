@@ -45,10 +45,11 @@ The first run is the setup. Pick your languages (each shows its size), watch the
 ## What it's for
 
 - **Writing without typing.** Email, chat, documents, code comments. Hold the key, say it, let go; Mochi pastes into the app you were in and puts your clipboard back.
-- **Privacy.** Audio never leaves the computer. The only network traffic is the one-time language download from Hugging Face.
+- **Privacy.** Audio never leaves the computer. Unless you turn on AI formatting, the only network traffic is the one-time language download from Hugging Face.
 - **Many languages.** 38 TinyASR packs covering more than 100 language and script codes. Download only the ones you speak.
 - **Clean text.** Fillers go, spoken punctuation and "new line" work, "first … second …" becomes a numbered list, "at 2, actually 3" keeps the 3, and long dictations get paragraphs. Your dictionary and "say this, write that" replacements apply last. See [What you can say](#what-you-can-say).
 - **Long dictations.** Mochi transcribes each sentence as you finish it, so when you let go only the last one is left to do.
+- **Your own AI model, if you want one.** Turn on AI formatting and rambling thoughts come back as lists and paragraphs in the language you spoke, from OpenAI, Anthropic, Gemini, OpenRouter, Ollama on your own computer, or any OpenAI-compatible server, with your key. Off by default. See [Your own AI model](#your-own-ai-model).
 - **Knowing what it saved you.** The home window counts words, time saved against typing, your speaking speed, and how long each dictation took from release to paste.
 
 <p align="center">
@@ -117,10 +118,32 @@ These are Wispr Flow's defaults, so switching needs no relearning. Installs that
 
 Wispr Flow does this with a language model on its servers. Mochi uses local rules for the cases Flow's docs describe. Each rule has a guard, so words used as themselves stay: "a new line of credit", "a period of time", "this is actually good", "the first time we met". Settings → Paste exactly what I said turns all of it off.
 
+## Your own AI model
+
+The rules above cover the cases Flow documents. For thinking out loud, Settings → Writing → Format with my own AI model hands the finished text to a model you choose and pastes what comes back: lists, paragraphs and corrections, in the language you spoke, with your words kept.
+
+<p align="center"><img src="docs/media/settings-ai.png" width="640" alt="Settings: Format with my own AI model, with provider buttons, Server, Model, Paste key and Test it"></p>
+
+| Provider | Server | Model, unless you name another |
+| --- | --- | --- |
+| OpenAI | `api.openai.com` | `gpt-5.4-mini` |
+| Anthropic | `api.anthropic.com` | `claude-haiku-5-5` |
+| Gemini | `generativelanguage.googleapis.com` | `gemini-3.5-flash-lite` |
+| OpenRouter | `openrouter.ai` | `openai/gpt-5.4-mini` |
+| Ollama | `localhost:11434`, on your computer, no key | the one you pulled |
+| Custom | any OpenAI-compatible `/chat/completions` server | the one it serves |
+
+- **Your key.** Copy it, then press Paste key: it goes from the clipboard straight into Windows data protection (DPAPI) for your account, or the Keychain on a Mac, and Settings shows only its last four characters. `mochi ai-key` reads one from standard input.
+- **What is sent.** The text of the dictation and your dictionary words, never audio, and only to the server you chose.
+- **When it goes wrong.** If the model fails, takes longer than 15 s, or answers with something that is not your dictation, Mochi pastes its own version and says so. Esc cancels. Paste exactly what I said skips the model. History records which model formatted each dictation.
+
+Our demos use a custom server, [IFM](https://docs.ifm.ai/): Server `https://api.ifm.ai/v1`, Model `IFM/Jais-3-MoVA-36B-A4B`, an Arabic and English model. From this laptop it turned a spoken three-item list into a numbered list in a median of 1.2 s in English, 1.6 s in Hindi and 1.0 s in Arabic (network round trip included, [METRICS](docs/METRICS.md) L98).
+
 ## Privacy
 
 - **During setup:** the language packs you pick download from Hugging Face. Nothing is uploaded.
-- **Checked when Mochi is built:** the code that runs the window, the talk key, the microphone, transcription and paste has no network access in its Blood effect rows, so a network call there does not compile. The engine has no dependencies and links no network library. [scripts/check-offline.sh](scripts/check-offline.sh) checks both on every change in CI. Only the download commands (`mochi fetch`, `mochi helpers`) can use the network.
+- **Checked when Mochi is built:** the code that runs the window, the talk key, the microphone, transcription and paste has no network access in its Blood effect rows, so a network call there does not compile. The engine has no dependencies and links no network library. [scripts/check-offline.sh](scripts/check-offline.sh) checks both on every change in CI. Only the download commands (`mochi fetch`, `mochi helpers`) can use the network, plus `mochi polish` when you turn on AI formatting.
+- **AI formatting, if you turn it on:** `mochi polish` sends the text to your server through the system's `curl` (part of Windows 10 and later, and of macOS). The request, key included, reaches curl on its standard input, never its command line.
 - **While you dictate:** the microphone is on only while Mochi is listening. While you talk, each new half second is written to Mochi's folder for the engine and deleted once it has read it; the whole clip goes the same way after you let go. A clip left behind by a crash is deleted at the next start.
 - **Pasting:** the text Mochi puts on the clipboard to paste is marked so Windows clipboard history, cloud clipboard sync and Mac clipboard managers skip it, and your clipboard is put back afterwards.
 - **Ever:** no account, no analytics, no telemetry. History, dictionary and settings are plain JSON files in Mochi's `models` folder (Settings → Privacy and data → Show in Explorer). Keep history off, for 1, 7 or 30 days, or forever; search it and delete single entries or all of it. If a file can't be read (say, after editing it by hand), Mochi keeps a copy named `*.unreadable` instead of overwriting it. Uninstalling removes the folder.
@@ -137,6 +160,7 @@ Wispr Flow does this with a language model on its servers. Mochi uses local rule
 | Download a language | `mochi fetch en-ru-uk` (a pack or a code) |
 | Time a clip through the app's engine path | `mochi try fixtures/en.wav` |
 | Record the microphone | `mochi record 5 clip.wav` |
+| Save or remove the AI formatting key | `mochi ai-key < key.txt` · `mochi ai-key --remove` |
 
 ## Build from source
 
@@ -161,7 +185,7 @@ Tags `v*` build and publish every download ([release workflow](.github/workflows
 
 ## How it works
 
-Talk key → microphone (WASAPI on Windows, AVAudioEngine on a Mac) → 16 kHz audio → a resident `mochi-engine serve` process (Silero VAD, then the TinyASR encoder and decoder; Metal on Apple Silicon) → tinypar paragraphs → local rewrite → paste → clipboard restored. The app and the engine are both Blood; the app keeps one engine alive and talks to it one line per request. While you talk it sends each new half second (`A OFFSET FILE.wav`), and the engine transcribes every stretch of speech that has ended at a pause. On release the whole clip follows (`F FILE.wav`): the engine checks that it starts with the audio it already has and transcribes only the rest, so the text is the same as one pass over the clip. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RUNTIME.md](docs/RUNTIME.md).
+Talk key → microphone (WASAPI on Windows, AVAudioEngine on a Mac) → 16 kHz audio → a resident `mochi-engine serve` process (Silero VAD, then the TinyASR encoder and decoder; Metal on Apple Silicon) → tinypar paragraphs → local rewrite → (only if you turned it on) your AI model, through a `mochi polish` child → paste → clipboard restored. The app and the engine are both Blood; the app keeps one engine alive and talks to it one line per request. While you talk it sends each new half second (`A OFFSET FILE.wav`), and the engine transcribes every stretch of speech that has ended at a pause. On release the whole clip follows (`F FILE.wav`): the engine checks that it starts with the audio it already has and transcribes only the rest, so the text is the same as one pass over the clip. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RUNTIME.md](docs/RUNTIME.md).
 
 ## Docs
 
