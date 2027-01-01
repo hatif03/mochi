@@ -19,7 +19,9 @@ def shoot(app, models, out, page):
     env = dict(os.environ, MOCHI_UI_TEST="1", MOCHI_MODELS=models, MOCHI_SHOT=work, MOCHI_PAGE=page, MOCHI_SHOT_TALL="1")
     err = ""
     try:
-        r = subprocess.run([app, "--headless-render", os.path.join(work, "frame.png"), "--frames", "100000"],
+        # No --frames: on macOS it counts polls that do not wait, so even 100000 of them end the
+        # run in about a second, before the shot. The app quits by itself once the shot is saved.
+        r = subprocess.run([app, "--headless-render", os.path.join(work, "frame.png")],
                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=90)
         err = f"exit {r.returncode}: " + r.stderr.decode("utf-8", "replace").strip()[-600:]
     except subprocess.TimeoutExpired:
