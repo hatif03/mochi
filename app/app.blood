@@ -57,20 +57,44 @@ pub enum Msg {
     BarMenu
     ToggleBar
     ToggleSounds
+    ToggleAi
+    AiProvider { id: str }
+    AiUrl { q: str }
+    AiModel { q: str }
+    AiKey { q: str }
+    AiSaveKey
+    AiRemoveKey
+    AiTest
 }
 
-/// The two child processes: the resident engine and a running download. Child handles are
-/// linear, so they live here, owned by the loop, instead of in `AppState`.
+/// The child processes: the resident engine, a running download, and `mochi polish` formatting a
+/// dictation. Child handles are linear, so they live here, owned by the loop, not in `AppState`.
 pub linear struct Kids {
     pub eng: Option<std.sys.IoChild>
     pub dl: Option<std.sys.IoChild>
+    pub ai: Option<std.sys.IoChild>
 }
 
 pub fn kids_close(move k: Kids) needs { std.sys.Process } {
-    let Kids { eng, dl } = move k
+    let Kids { eng, dl, ai } = move k
     if move eng is .Some(c) { std.sys.IoChild.abort(move c) }
     if move dl is .Some(c) { std.sys.IoChild.abort(move c) }
+    if move ai is .Some(c) { std.sys.IoChild.abort(move c) }
 }
+
+/// A dictation out with the user's AI model, or a trial run from Settings (`trial`). `local` is Mochi's own version,
+/// pasted if the model fails or takes longer than `AI_WAIT_NS`.
+pub struct AiJob {
+    pub active: bool = false
+    pub trial: bool = false
+    pub started_ns: u64 = 0
+    pub local: str = ""
+    pub raw: str = ""
+    pub reply: ServeReply = ServeReply {}
+    pub buf: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub const AI_WAIT_NS: u64 = 15000000000
 
 /// What a running `mochi fetch PACK --progress` child has reported.
 pub struct Download {
@@ -152,6 +176,11 @@ pub struct AppState {
     pub bar_snooze_ms: i64 = 0
     /// What the tray menu last heard about the bar.
     pub tray_hidden: bool = false
+    pub ai: AiJob = AiJob {}
+    /// The key being pasted into Settings, until Save seals it away.
+    pub ai_key: str = ""
+    /// What the last Settings test said.
+    pub ai_note: str = ""
 }
 
 // ---- platform words ----------------------------------------------------------------------
@@ -334,6 +363,10 @@ priv fn ensure_engine(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, 
 }
 
 priv fn start_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if ui_test_mode() {
+        flash(mut s, BarPhase.Error, "Test copy: the microphone stays off")
+        return
+    }
     if s.setup.langs.len() == 0 {
         hook_reset()
         flash(mut s, BarPhase.Error, "Add a language first")
@@ -456,21 +489,78 @@ priv fn clear_clips(s: AppState) needs { std.sys.Fs } {
     remove_clips(s.models)
 }
 
-priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std.sys.Clock } {
+priv fn on_reply(mut s: AppState, mut k: Kids, r: ServeReply) needs { HostIo, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     clear_clips(s)
     if !r.ok {
         flash(mut s, BarPhase.Error, if r.error.len() > 0 { r.error.clone() } else { "Transcription failed" })
         return
     }
     let done = finish_text(s.models, r, s.setup.literal)
-    // Chat apps get chat punctuation, as in Wispr Flow: no full stop after a one-line message.
-    if !s.setup.literal && !s.onboarding && is_chat_app(s.rec_app) { done.text = chat_tone(done.text) }
     if done.text.len() == 0 {
         s.silent_runs += 1
         flash(mut s, BarPhase.Error, "Heard no speech")
         return
     }
     s.silent_runs = 0
+    if !s.onboarding && ai_ready(s.setup) && ai_begin(mut s, mut k, done.text, false) {
+        s.ai.raw = done.raw
+        s.ai.reply = r.clone()
+        return
+    }
+    deliver(mut s, done.text, done.raw, r, "")
+}
+
+/// Hands `text` to `mochi polish`. False when it cannot start; the caller then keeps Mochi's text.
+priv fn ai_begin(mut s: AppState, mut k: Kids, text: str, trial: bool) -> bool needs { HostIo, std.sys.Process } {
+    let exe = exe_path()
+    if exe.len() == 0 { return false }
+    let cmd = std.sys.command(exe)
+    cmd.args.push("polish")
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = std.sys.Stream.Null
+    opts.detached = true
+    let child = std.sys.spawn_io(cmd, opts) catch { std.sys.IoError { .. } => return false }
+    let ok = true
+    child.write_all(std.bytes.of_str("${std.json.encode(PolishIn { text: text.clone() })}\n").view_of()) catch { std.sys.IoError { .. } => { ok = false } }
+    child.close_stdin()
+    if !ok {
+        std.sys.IoChild.abort(move child)
+        return false
+    }
+    put_child(mut k.ai, move child)
+    s.ai = AiJob { active: true, trial, started_ns: std.perf.now_ns(), local: text.clone() }
+    if !trial { s.bar = BarPhase.Working }
+    true
+}
+
+/// The formatted text, once `mochi polish` answers; Mochi's own text if it fails or is too slow.
+priv fn ai_poll(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let alive = child_read(mut k.ai, mut s.ai.buf)
+    let line = take_line(mut s.ai.buf)
+    let late = std.perf.now_ns() - s.ai.started_ns > AI_WAIT_NS
+    if line.is_none() && alive && !late { return }
+    end_child(mut k.ai)
+    let job = std.mem.replace(mut s.ai, AiJob {})
+    let out = PolishOut { error: if late { "no answer in 15 s" } else { "the formatter stopped" } }
+    if line is .Some(l) { out = std.json.decode<PolishOut>(l) catch { std.json.Bad { .. } => PolishOut { error: "the formatter's reply was garbled" } } }
+    if job.trial {
+        s.ai_note = if out.ok { "${out.model} answered in ${human_secs(out.ms)}:\n${out.text}" } else { "Not working yet: ${out.error}" }
+        return
+    }
+    if out.ok {
+        deliver(mut s, out.text, job.raw, job.reply, out.model)
+    } else {
+        deliver(mut s, job.local, job.raw, job.reply, "")
+        s.status = "AI formatting failed (${out.error}), so Mochi pasted its own version."
+        if !s.holding { flash(mut s, BarPhase.Done, "Pasted without AI") }
+    }
+}
+
+/// The end of every dictation: chat punctuation, the paste (or the Try box), and history.
+priv fn deliver(mut s: AppState, text: str, raw: str, r: ServeReply, model: str) needs { HostIo, std.sys.Fs, std.sys.Clock } {
+    let done = RewriteOut { raw: raw.clone(), text: text.clone() }
+    // Chat apps get chat punctuation, as in Wispr Flow: no full stop after a one-line message.
+    if !s.setup.literal && !s.onboarding && is_chat_app(s.rec_app) { done.text = chat_tone(done.text) }
     if s.onboarding {
         s.try_text = done.text.clone()
         s.try_raw = done.raw.clone()
@@ -486,7 +576,8 @@ priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std
         }
         if pasted {
             s.paste = job
-            flash(mut s, BarPhase.Done, "Pasted")
+            // A new dictation may have started while the model worked: keep its bar.
+            if !s.holding { flash(mut s, BarPhase.Done, "Pasted") }
         }
     }
     let e2e = (std.perf.now_ns() - s.release_ns) / 1000000
@@ -504,6 +595,7 @@ priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std
         dec_ms: r.dec_ms,
         e2e_ms: e2e,
         device: r.device.clone(),
+        model: model.clone(),
     }
     if s.onboarding {
         s.try_note = "${human_secs(r.audio_ms)} of speech, ready ${e2e} ms after you let go, on ${device_label(r.device)}."
@@ -562,6 +654,11 @@ priv fn on_key(mut s: AppState, mut k: Kids, ev: i32) needs { HostIo, std.sys.Fs
         if s.holding { stop_listening(mut s, mut k) }
     } else if ev == 3 || ev == 8 {
         if s.holding { cancel_listening(mut s, mut k, ev == 3) }
+        else if ev == 3 && s.ai.active && !s.ai.trial {
+            end_child(mut k.ai)
+            s.ai = AiJob {}
+            flash(mut s, BarPhase.Error, "Cancelled")
+        }
     } else if ev == 6 {
         if s.holding { s.hands_free = true }
     } else if ev == 5 {
@@ -751,11 +848,12 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
             }
             if s.eng.alive {
                 let rep = engine_poll(mut s.eng, mut k.eng)
-                if rep is .Some(r) { on_reply(mut s, r) }
-            } else if s.bar == BarPhase.Working {
+                if rep is .Some(r) { on_reply(mut s, mut k, r) }
+            } else if s.bar == BarPhase.Working && !s.ai.active {
                 flash(mut s, BarPhase.Error, if s.eng.error.len() > 0 { s.eng.error.clone() } else { "The engine stopped" })
             }
             if s.dl.active { dl_poll(mut s, mut k) }
+            if s.ai.active { ai_poll(mut s, mut k) }
             if s.paste.due_ns > 0 {
                 if paste_finish(s.paste) { s.paste = PasteJob {} }
             }
@@ -922,6 +1020,49 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
             s.setup.sounds = !s.setup.sounds
             save(mut s)
         }
+        Msg.ToggleAi => {
+            s.setup.ai_on = !s.setup.ai_on
+            s.ai_note = ""
+            save(mut s)
+        }
+        Msg.AiProvider { id } => {
+            if s.setup.ai_provider != id {
+                s.setup.ai_provider = id.clone()
+                s.setup.ai_model = ""
+                s.setup.ai_url = ""
+                s.ai_note = ""
+                save(mut s)
+            }
+        }
+        Msg.AiUrl { q } => {
+            s.setup.ai_url = q
+            save(mut s)
+        }
+        Msg.AiModel { q } => {
+            s.setup.ai_model = q
+            save(mut s)
+        }
+        Msg.AiKey { q } => { s.ai_key = q }
+        Msg.AiSaveKey => {
+            let key = s.ai_key.trim().clone()
+            if key.len() == 0 { s.ai_note = "Paste a key first."; return }
+            secret_put(key_path(s.models), key) catch { HostError { message: m } => { s.ai_note = m; return } }
+            s.setup.ai_key_hint = key_hint(key)
+            s.ai_key = ""
+            s.ai_note = "Key saved."
+            save(mut s)
+        }
+        Msg.AiRemoveKey => {
+            secret_del(key_path(s.models))
+            s.setup.ai_key_hint = ""
+            s.ai_note = "Key removed from this computer."
+            save(mut s)
+        }
+        Msg.AiTest => {
+            if s.ai.active { return }
+            if !ai_begin(mut s, mut k, AI_SAMPLE, true) { s.ai_note = "Cannot start the formatter."; return }
+            s.ai_note = "Asking ${provider_of(s.setup.ai_provider).name}..."
+        }
     }
     let _ = cmds
 }
@@ -962,6 +1103,7 @@ pub fn privacy_lines(s: AppState) -> Vec<str> {
     out.push("Recordings: deleted as soon as they are turned into text.")
     out.push(if s.windows { "Clipboard: a dictation is there only for the paste, and stays out of clipboard history and cloud sync." } else { "Clipboard: a dictation is there only for the paste, marked so clipboard managers skip it." })
     out.push("Network: only to download language packs from Hugging Face. No account, no telemetry.")
+    if ai_ready(s.setup) { out.push("AI formatting: the text of each dictation, never the audio, goes to ${ai_host(s.setup)} with your key.") }
     if s.unreadable.len() > 0 { out.push("Kept because Mochi could not read them: ${std.text.join(s.unreadable, ", ")}.") }
     out
 }
@@ -1654,6 +1796,8 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
     v.col("write", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Writing", head)
         ui.kit.switch(mut v, "lit", "Paste exactly what I said (skip cleanup)", s.setup.literal, Msg.ToggleLiteral, ui.tokens.Theme.Light)
+        ui.kit.switch(mut v, "ai", "Format with my own AI model: lists, paragraphs, any language", s.setup.ai_on, Msg.ToggleAi, ui.tokens.Theme.Light)
+        if s.setup.ai_on { draw_ai(s, mut v) }
     }
     v.col("always", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Always on", head)
@@ -1692,6 +1836,66 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
         v.text("h", "About", head)
         v.text_box("a", "Mochi 0.2.0 · Apache-2.0 license · speech recognition by TinyASR packs, run by a Blood engine on this computer.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
     }
+}
+
+/// A dictation for the Settings test: rambling, with a list and a filler in it.
+pub const AI_SAMPLE: str = "um so for friday we need three things first the slides second the budget and third the guest list"
+
+/// The last four characters of a key, to tell saved keys apart; a short key shows none of itself.
+pub fn key_hint(key: str) -> str {
+    if key.len() < 12 { return "(saved)" }
+    key[key.floor_char_boundary(key.len() - 4)..key.len()].clone()
+}
+
+pub fn ai_privacy(s: AppState) -> str {
+    let kept = if s.windows { "The key is sealed by Windows for your account." } else { "The key is kept in your Keychain." }
+    "When this is on, the text of each dictation, never the audio, goes to ${ai_host(s.setup)} and comes back formatted. If the model fails or takes over 15 s, Mochi pastes its own version. $kept"
+}
+
+/// AI formatting: the provider, its server and model, the key, and a test.
+priv fn draw_ai(s: AppState, mut v: ui.View<Msg>) {
+    let small = v.style(small_btn_style())
+    let on = v.style(btn_style())
+    let field = v.style(field_style())
+    let body = v.style(body_style())
+    let faint = v.style(faint_style())
+    let mute = v.style(mute_style())
+    let p = provider_of(s.setup.ai_provider)
+    let all = providers()
+    v.row("prov", ui.Box.row(8.0)) { mut v =>
+        for i in 0u64..all.len() {
+            v.button_styled("p$i", all[i].name, if all[i].id == p.id { on } else { small }, Msg.AiProvider { id: all[i].id.clone() })
+        }
+    }
+    if own_server(p) {
+        v.row("url", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+            v.text("l", "Server", body)
+            v.field("f", if p.base.len() > 0 { p.base.clone() } else { "https://api.example.com/v1" }, s.setup.ai_url, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.AiUrl { q } })
+        }
+    }
+    v.row("model", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+        v.text("l", "Model", body)
+        v.field("f", if p.model.len() > 0 { p.model.clone() } else { "the model's name" }, s.setup.ai_model, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.AiModel { q } })
+    }
+    if p.keys != KeyStyle.Nothing {
+        if s.setup.ai_key_hint.len() > 0 {
+            v.row("key", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+                v.text_box("l", "Key saved, ending in ${s.setup.ai_key_hint}", ui.Sizing.Fill, ui.Sizing.Hug, body)
+                v.button_styled("rm", "Remove key", small, Msg.AiRemoveKey)
+            }
+        } else {
+            v.row("key", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+                v.field("f", "Paste your ${p.name} API key", s.ai_key, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.AiKey { q } })
+                v.button_styled("save", "Save key", on, Msg.AiSaveKey)
+            }
+            if p.key_page.len() > 0 { v.text_box("kp", "Make a key at ${p.key_page}.", ui.Sizing.Fill, ui.Sizing.Hug, faint) }
+        }
+    }
+    v.row("test", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+        v.button_styled("t", if s.ai.active && s.ai.trial { "Testing..." } else { "Test it" }, small, Msg.AiTest)
+    }
+    if s.ai_note.len() > 0 { v.text_box("note", s.ai_note, ui.Sizing.Fill, ui.Sizing.Hug, mute) }
+    v.text_box("priv", ai_privacy(s), ui.Sizing.Fill, ui.Sizing.Hug, faint)
 }
 
 priv fn draw_hub(s: AppState, mut v: ui.View<Msg>) {
@@ -1757,10 +1961,11 @@ pub fn bar_draw(s: AppState, mut v: ui.View<Msg>) {
 
 // ---- windows and the loop ----------------------------------------------------------------
 
-priv fn main_spec(visible: bool) -> ui.app.WindowSpec {
+/// `tall` (a screenshot of a whole page) opens the window at 1600 pt, not 680.
+priv fn main_spec(visible: bool, tall: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: ui.app.WindowKind.Standard {
-            initial_size: ui.Size.new(1000.0, 680.0),
+            initial_size: ui.Size.new(1000.0, if tall { 1600.0 } else { 680.0 }),
             min: .Some(ui.Size.new(880.0, 600.0)),
             close: ui.app.ClosePolicy.Ask,
             visible: visible,
@@ -1794,7 +1999,7 @@ priv fn bar_origin(dm: ui.DisplayMetrics, size: ui.Size) -> ui.app.Point {
 }
 
 priv fn app_loop(dir: str, background: bool) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
-    let k = Kids { eng: .None, dl: .None }
+    let k = Kids { eng: .None, dl: .None, ai: .None }
     let code = app_run(dir, background, mut k)
     kids_close(move k)
     code
@@ -1811,20 +2016,50 @@ priv fn tick_ms(s: AppState) -> i64 {
     if live || setup || loading { 20 } else { 50 }
 }
 
+/// `MOCHI_UI_TEST=1`: a copy for screenshots and CI. It never hears the keyboard, shows no tray
+/// icon, and leaves the sign-in entry alone, so it cannot start a dictation or touch a real install.
+pub fn ui_test_mode() -> bool needs { std.sys.Env } { (std.sys.Env.var("MOCHI_UI_TEST") ?? "") == "1" }
+
+/// The page a test copy opens on (`MOCHI_PAGE=settings`), for screenshots of any screen.
+pub fn page_named(name: str, fallback: Page) -> Page {
+    match name {
+        "home" => Page.Home
+        "history" => Page.History
+        "dictionary" => Page.Dictionary
+        "languages" => Page.Langs
+        "settings" => Page.Settings
+        "welcome" => Page.Welcome
+        "keys" => Page.Keys
+        "try" => Page.Try
+        _ => fallback
+    }
+}
+
 /// `background`: started at sign-in, so only the bar and the tray icon come up, as in Wispr Flow.
 priv fn app_run(dir: str, background: bool, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
-    hook_start() catch { HostError { .. } => () }
-    defer hook_stop()
-    tray_start()
-    defer tray_stop()
+    let real = !ui_test_mode()
+    if real {
+        hook_start() catch { HostError { .. } => () }
+        tray_start()
+    }
+    defer if real { hook_stop() }
+    defer if real { tray_stop() }
     let s = app_from_disk(dir)
     s.now_ms = std.time.wall_ns() / 1000000
     if background && !s.onboarding { s.main_visible = false }
+    // `MOCHI_SHOT=DIR` (test copies only): save both windows as DIR/main.png and DIR/bar.png once
+    // the engine is up, then quit. With `--headless-render`, nothing appears on screen.
+    let shot = if real { "" } else { std.sys.Env.var("MOCHI_SHOT") ?? "" }
+    if !real { s.page = page_named(std.sys.Env.var("MOCHI_PAGE") ?? "", s.page) }
+    let tall = shot.len() > 0 && (std.sys.Env.var("MOCHI_SHOT_TALL") ?? "") == "1"
+    // Shoot a second after the engine is ready (so the status reads "Ready"), or after 30 s.
+    let shot_start = std.perf.now_ns()
+    let shot_ready: u64 = 0
     clear_clips(s)
-    hook_config(s.setup.preset)
+    if real { hook_config(s.setup.preset) }
     if !s.onboarding {
         ensure_engine(mut s, mut k)
-        autostart_upgrade()
+        if real { autostart_upgrade() }
     }
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
@@ -1849,7 +2084,7 @@ priv fn app_run(dir: str, background: bool, mut k: Kids) -> u8 needs { HostIo, s
         let size = bar_size(s)
         if dm is .Some(m) { at = bar_origin(m, size) }
         r.sh.clear()
-        r.sh.window_with(Win.Main, "Mochi", main_spec(s.main_visible))
+        r.sh.window_with(Win.Main, "Mochi", main_spec(s.main_visible, tall))
         r.sh.on_close(if s.onboarding { Msg.Quit } else { Msg.HideMain })
         r.sh.window_with(Win.Bar, "Mochi", bar_spec(at, size, showing && dm.is_some()))
         r.sh.every("tick", std.time.millis(tick_ms(s)), Msg.Tick)
@@ -1894,6 +2129,13 @@ priv fn app_run(dir: str, background: bool, mut k: Kids) -> u8 needs { HostIo, s
                 }
                 .ShellChange { .. } => { pump = .Done }
             }
+        }
+        let now = std.perf.now_ns()
+        if shot_ready == 0 && (s.eng.ready || s.onboarding) { shot_ready = now }
+        if shot.len() > 0 && ((shot_ready > 0 && now - shot_ready > 1000000000) || now - shot_start > 30000000000) {
+            r.with_window(Win.Main) { mut w => let _ = w.screenshot(std.path.join(shot, "main.png")) }
+            r.with_window(Win.Bar) { mut w => let _ = w.screenshot(std.path.join(shot, "bar.png")) }
+            break
         }
     }
     if s.holding { mic_stop() }

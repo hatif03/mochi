@@ -32,6 +32,8 @@ pub struct HistoryItem {
     /// Key release to paste sent, measured in the app.
     pub e2e_ms: u64 = 0
     pub device: str = ""
+    /// The AI model that formatted this dictation; "" when Mochi's own rules did.
+    pub model: str = ""
 }
 
 @derive(std.Json)

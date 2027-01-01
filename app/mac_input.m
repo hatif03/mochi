@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import <Security/Security.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
@@ -396,4 +397,45 @@ int32_t ms_paste(void) {
     if (src) CFRelease(src);
     usleep(50000);
     return 0;
+}
+
+// The AI formatting key, in the login Keychain. `path` names the item, so a test copy of Mochi
+// with its own models folder never reads or replaces the installed copy's key.
+static NSDictionary *tb_key_query(const uint8_t *path, size_t pn) {
+    NSString *acct = [[NSString alloc] initWithBytes:path length:pn encoding:NSUTF8StringEncoding];
+    return @{ (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+              (__bridge id)kSecAttrService: @"Mochi AI key",
+              (__bridge id)kSecAttrAccount: acct ? acct : @"" };
+}
+
+int32_t ms_secret_put(const uint8_t *path, size_t pn, const uint8_t *src, size_t n) {
+    @autoreleasepool {
+        NSDictionary *q = tb_key_query(path, pn);
+        SecItemDelete((__bridge CFDictionaryRef)q);
+        NSMutableDictionary *add = [q mutableCopy];
+        add[(__bridge id)kSecValueData] = [NSData dataWithBytes:src length:n];
+        add[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+        return SecItemAdd((__bridge CFDictionaryRef)add, NULL) == errSecSuccess ? 0 : -1;
+    }
+}
+
+uint64_t ms_secret_get(const uint8_t *path, size_t pn, uint8_t *dst, size_t len) {
+    @autoreleasepool {
+        NSMutableDictionary *q = [tb_key_query(path, pn) mutableCopy];
+        q[(__bridge id)kSecReturnData] = @YES;
+        q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+        CFTypeRef out = NULL;
+        if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &out) != errSecSuccess || !out) return UINT64_MAX;
+        NSData *d = (__bridge_transfer NSData *)out;
+        if (d.length > len) return UINT64_MAX;
+        memcpy(dst, d.bytes, d.length);
+        return d.length;
+    }
+}
+
+int32_t ms_secret_del(const uint8_t *path, size_t pn) {
+    @autoreleasepool {
+        OSStatus st = SecItemDelete((__bridge CFDictionaryRef)tb_key_query(path, pn));
+        return st == errSecSuccess || st == errSecItemNotFound ? 0 : -1;
+    }
 }

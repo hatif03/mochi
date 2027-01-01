@@ -1,7 +1,7 @@
 namespace mochi
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi --background            the bar and tray icon only, no window (how it starts at sign-in)\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
+    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi --background            the bar and tray icon only, no window (how it starts at sign-in)\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi polish                  format one dictation (JSON on stdin) with your own AI model\n  mochi ai-key [--remove]       store the AI formatting key read from stdin, or remove it\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
     2
 }
 
@@ -83,7 +83,8 @@ priv fn cmd_fetch(a: [str]) -> u8 needs { HostIo, http.Client, std.sys.Fs, std.s
 }
 
 /// try FILE.wav: one clip through the same resident-engine path the app uses, twice (the first
-/// includes loading the pack), then the cleanup step. Prints the serve replies and timings.
+/// includes loading the pack), then the cleanup step, then AI formatting when it is on. Prints the
+/// serve replies and timings.
 priv fn cmd_try(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { HostError, std.sys.IoError } {
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
@@ -100,7 +101,15 @@ priv fn cmd_try(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys
         if r.ok {
             let done = finish_text(dir, r, doc.literal)
             out.push("${if round == 0 { "cold" } else { "warm" }}: wall ${wall} ms, engine ${r.total_ms} ms (vad ${r.vad_ms}, enc ${r.enc_ms}, dec ${r.dec_ms}), audio ${r.audio_ms} ms, load ${e.load_ms} ms, device ${e.device}\n")
-            if round == 1 { out.push("raw: ${done.raw}\ntext: ${done.text}\n") }
+            if round == 1 {
+                out.push("raw: ${done.raw}\ntext: ${done.text}\n")
+                if ai_ready(doc) {
+                    let key = ""
+                    if secret_get(key_path(dir)) is .Some(k) { key = k.expose().to_owned() }
+                    let ai = polish_text(doc, key, done.text, keep_words(load_dict(dir)))
+                    out.push(if ai.ok { "ai (${ai.model}, ${ai.ms} ms):\n${ai.text}\n" } else { "ai failed (${ai.model}): ${ai.error}\n" })
+                }
+            }
         } else {
             out.push("no reply: ${r.error}\n")
             break
@@ -110,6 +119,30 @@ priv fn cmd_try(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys
     engine_stop(mut e, mut kid)
     if move kid is .Some(c) { std.sys.IoChild.abort(move c) }
     std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    0
+}
+
+/// ai-key: the AI formatting key from stdin, stored the way Settings stores it (never an argument,
+/// which other programs could read).
+priv fn cmd_ai_key(a: [str]) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { HostError, std.sys.IoError } {
+    let dir = models_dir()?
+    let doc = load_setup(dir)
+    if a.len() > 1 && a[1] == "--remove" {
+        secret_del(key_path(dir))
+        doc.ai_key_hint = ""
+        save_setup(dir, doc)?
+        std.sys.Stdio.write_out(std.bytes.of_str("key removed\n"))?
+        return 0
+    }
+    let key = (std.sys.Stdio.read_all_bytes(8192)?.to_str() ?? "").trim().clone()
+    if key.len() == 0 {
+        std.sys.Stdio.eprintln("give the key on stdin: mochi ai-key < key.txt")
+        return 2
+    }
+    secret_put(key_path(dir), key)?
+    doc.ai_key_hint = key_hint(key)
+    save_setup(dir, doc)?
+    std.sys.Stdio.write_out(std.bytes.of_str("key saved in $dir\n"))?
     0
 }
 
@@ -147,6 +180,10 @@ priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, s
         }
         "setup" | "hub" | "dictate" => run_app(false)
         "--background" => run_app(true)
+        // The ui package renders every window offscreen with this flag (screenshots and CI).
+        "--headless-render" => run_app(false)
+        "polish" => cmd_polish()?
+        "ai-key" => cmd_ai_key(a)?
         "try" => {
             if a.len() < 2 { return usage() }
             cmd_try(a[1])?

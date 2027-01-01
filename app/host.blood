@@ -31,6 +31,9 @@ pub shareable extern service HostIo {
     priv fn ms_tray_state(bar_hidden: i32) -> i32 = "ms_tray_state";
     priv fn ms_tray_menu() -> i32 = "ms_tray_menu";
     priv fn ms_cue(kind: i32) -> i32 = "ms_cue";
+    priv fn ms_secret_put(path: [u8], data: [u8]) -> i32 = "ms_secret_put";
+    priv fn ms_secret_get(path: [u8], mut dst: [u8]) -> u64 = "ms_secret_get";
+    priv fn ms_secret_del(path: [u8]) -> i32 = "ms_secret_del";
 }
 
 pub struct HostError { pub message: str }
@@ -155,6 +158,24 @@ pub fn open_folder(path: str) -> () needs { HostIo } fails { HostError } {
 pub fn open_mic_settings(privacy: bool) -> () needs { HostIo } fails { HostError } {
     if HostIo.ms_open_settings(if privacy { 0i32 } else { 1i32 }) != 0 { fail HostError { message: "cannot open Settings" } }
 }
+
+/// Stores the AI formatting key: sealed for this Windows account (in the file at `path`), in the
+/// macOS Keychain (an item named after `path`), or in a file only this user can read on Linux.
+pub fn secret_put(path: str, key: str) -> () needs { HostIo } fails { HostError } {
+    if HostIo.ms_secret_put(std.bytes.of_str(path).view_of(), std.bytes.of_str(key).view_of()) != 0 {
+        fail HostError { message: "cannot store the key" }
+    }
+}
+
+/// The stored key, redacted so it cannot end up in a log or an error by accident.
+pub fn secret_get(path: str) -> Option<std.Redacted<str>> needs { HostIo } {
+    let raw: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = HostIo.ms_secret_get(std.bytes.of_str(path).view_of(), mut raw)
+    if n == std.u64.MAX || n == 0 { return .None }
+    .Some(std.Redacted.new(std.text.from_utf8_lossy(raw[0..n])))
+}
+
+pub fn secret_del(path: str) needs { HostIo } { let _ = HostIo.ms_secret_del(std.bytes.of_str(path).view_of()) }
 
 pub fn clipboard_get() -> str needs { HostIo } {
     let raw: Vec<u8> = Vec.filled(65536, 0u8)
