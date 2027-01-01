@@ -1,9 +1,9 @@
 ; Per-user installer for Mochi. Built by scripts/package-windows.ps1:
-;   iscc /DVersion=0.2.0 /DSource=dist\Mochi /Odist packaging\windows\mochi.iss
+;   iscc /DVersion=0.3.0 /DSource=dist\Mochi /Odist packaging\windows\mochi.iss
 ; Installs to %LOCALAPPDATA%\Programs\Mochi without admin rights. Models, history and settings
 ; live in {app}\models, so uninstalling removes everything Mochi wrote.
 #ifndef Version
-  #define Version "0.2.0"
+  #define Version "0.3.0"
 #endif
 #ifndef Source
   #define Source "..\..\dist\Mochi"

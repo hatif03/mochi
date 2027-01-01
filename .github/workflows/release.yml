@@ -12,7 +12,30 @@ permissions:
   contents: read
 
 jobs:
+  # One version for every download: app/package.blood's. A tag that does not match it stops the release.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.v.outputs.v }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag matches the version in the code
+        id: v
+        run: |
+          v=$(sed -n 's/^ *version: "\([^"]*\)".*/\1/p' app/package.blood | head -n 1)
+          test -n "$v"
+          grep -q "version: \"$v\"" engine/package.blood || { echo "::error::engine/package.blood is not $v"; exit 1; }
+          grep -q "\"Mochi $v " app/app.blood || { echo "::error::the About line in app/app.blood is not Mochi $v"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$v" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match version $v in app/package.blood"
+            exit 1
+          fi
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,9 +69,10 @@ jobs:
           blood build --release -o mochi
       - name: Pack installer and zip
         shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.v }}
         run: |
-          $v = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "0.2.0" }
-          .\scripts\package-windows.ps1 -Version $v
+          .\scripts\package-windows.ps1 -Version $env:VERSION
           if (-not (Test-Path dist\Mochi-Setup-x64.exe)) { throw "installer missing" }
       - name: Smoke test the packaged app
         shell: pwsh
@@ -65,6 +89,7 @@ jobs:
             dist/mochi-windows-x64.zip
 
   macos:
+    needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,12 +106,12 @@ jobs:
           test -n "$BLOOD_BIN"
           echo "$(dirname "$BLOOD_BIN")" >> "$GITHUB_PATH"
       - name: Build and pack
+        env:
+          VERSION: ${{ needs.version.outputs.v }}
         run: |
-          v=0.2.0
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then v="${GITHUB_REF_NAME#v}"; fi
           chmod +x scripts/mac-build.sh scripts/package-macos.sh
           ./scripts/mac-build.sh
-          ./scripts/package-macos.sh "$v"
+          ./scripts/package-macos.sh "$VERSION"
       - name: Smoke test the bundle
         run: |
           mkdir -p "$HOME/Library/Application Support/Mochi/models"
@@ -99,6 +124,7 @@ jobs:
           path: dist/Mochi-macos-arm64.dmg
 
   linux:
+    needs: version
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

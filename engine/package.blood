@@ -1,6 +1,6 @@
 Package {
     name: "mochi-engine"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "ta.main"
     ffi: Ffi {
         symbols: ["tb_*"]

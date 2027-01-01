@@ -33,7 +33,7 @@ The Mac build is built and smoke-tested on GitHub's Mac runners; it has not been
 
 Needs a 64-bit Intel or AMD processor with AVX2, glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 or newer), PulseAudio or PipeWire, and Vulkan (Mesa provides it).
 
-1. Download **mochi-linux-x64.tar.gz** (from the next release, or the `mochi-linux-x64` artifact of the `ci (linux)` job), unpack it, and run `sh mochi-linux-x64/install.sh`. It installs for your user: the app in `~/.local/share/mochi`, the `mochi` command in `~/.local/bin`, and an app menu entry. No root.
+1. Download **[mochi-linux-x64.tar.gz](https://github.com/hatif03/mochi/releases/latest/download/mochi-linux-x64.tar.gz)**, unpack it, and run `sh mochi-linux-x64/install.sh`. It installs for your user: the app in `~/.local/share/mochi`, the `mochi` command in `~/.local/bin`, and an app menu entry. No root.
 2. Allow the talk key and paste, once, then log out and back in:
 
    ```sh
