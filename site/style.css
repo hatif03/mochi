@@ -129,6 +129,11 @@ main > section { padding: 96px max(24px, calc((100% - 1120px) / 2)); }
 .features article { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px; }
 .features p { color: var(--ink-soft); font-size: 16px; margin-top: 10px; }
 
+/* demo film */
+main > section.film { padding-top: 0; }
+.film video { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); background: var(--anko); }
+.film .fine { margin: 14px auto 0; text-align: center; }
+
 /* setup */
 .setup { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 56px; align-items: center; }
 .setup-copy p { color: var(--ink-soft); margin-top: 18px; }

@@ -22,6 +22,11 @@
   <a href="https://hatif03.github.io/mochi/">Website</a>
 </p>
 
+<p align="center">
+  <a href="site/img/demo.mp4"><img src="docs/media/demo-poster.png" width="820" alt="Play the 37-second demo: hold Ctrl + Win and talk, let go, and the words land in a notes window"></a><br>
+  <sub>The real app on a Core i5 laptop, 37 seconds, no sound. The voice is a text-to-speech clip and a script pressed the keys; setup is sped up, the waits after letting go are not.</sub>
+</p>
+
 ## Download
 
 | Platform | Download | Needs |

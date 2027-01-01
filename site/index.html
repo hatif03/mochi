@@ -56,6 +56,11 @@
   </div>
 </section>
 
+<section id="demo" class="film" aria-label="Demo">
+  <video id="demo-video" src="img/demo.mp4" poster="img/demo-poster.webp" width="1920" height="1080" autoplay muted loop playsinline controls preload="metadata"></video>
+  <p class="fine">The real app on a Core i5 laptop, 37 seconds. The voice is a text-to-speech clip and a script pressed the keys; setup is sped up, the waits after letting go are not.</p>
+</section>
+
 <section id="how" class="band">
   <h2>Three moves. Any app.</h2>
   <ol class="steps">
@@ -233,6 +238,9 @@
   }
   ids.forEach(function (id) { document.getElementById(id).addEventListener("input", calc); });
   calc();
+  // No autoplay for people who asked their system for less motion.
+  var v = document.getElementById("demo-video");
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) { v.removeAttribute("autoplay"); v.pause(); }
 })();
 </script>
 </body>
