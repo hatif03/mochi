@@ -97,7 +97,7 @@ Machine for L61–L68: HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, Intel C
 
 ### Resident engine, packaged app, downloads (2027-01-01, flow-ui)
 
-Machine for L69–L84: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Iris Xe unused, Blood 0.0.28 #905363dd, Clang 23.1.7), on mains power, other apps open. Card: [media/bench-2027-01-01-i5-1235u.png](media/bench-2027-01-01-i5-1235u.png). Raw: [bench/results/](../bench/results/).
+Machine for L69–L87: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Iris Xe unused, Blood 0.0.28 #905363dd, Clang 23.1.7), on mains power, other apps open. Card: [media/bench-2027-01-01-i5-1235u.png](media/bench-2027-01-01-i5-1235u.png). Raw: [bench/results/](../bench/results/).
 
 | ID | Metric | Value | How |
 | --- | --- | --- | --- |
@@ -117,10 +117,31 @@ Machine for L69–L84: the machine table above (HP Laptop 14s-dy5xxx, Windows 11
 | L82 | Portable zip | 3,319,048 bytes (no models) | same |
 | L83 | Packaged app quits on the installer's request | app and engine gone within 1.5 s of `models/mochi-quit` | `Set-Content models/mochi-quit` |
 | L84 | Disk for one language | en-ru-uk 36.5 MiB + helpers 7.1 MiB + binaries 6.3 MiB | local files |
+| L85 | Idle CPU of the packaged app, 20 ms tick | 7.8% of one core with the window open, 8.9% hidden; engine 0.00% | `TotalProcessorTime` over 10 s, onboarded, engine loaded |
+| L86 | Same after the adaptive tick (50 ms idle, 20 ms active) | 3.3% of one core open, 4.1% hidden | same method; see `tick_ms` in `app/app.blood` |
+| L87 | Working sets at idle | app 151 MB; engine 254 MB (en-ru-uk) | `Get-Process` |
 
 What the app itself records per dictation (`models/mochi-history.json`, `models/mochi-stats.json`): words, audio ms, engine ms split into VAD, encoder and decoder, release-to-paste ms, device. Time saved = words × 60 / 52 WPM (average typing speed, Dhakal et al., CHI 2018) − speaking time − waiting time, floored at 0. Home shows words, time saved, speaking WPM, and the median release-to-paste of the last 20 dictations.
 
 CI runs `scripts/bench.py` on GitHub's `windows-latest` and `macos-latest` (Apple Silicon, Metal and `--cpu`) runners and writes the table to the job summary. Those are shared VMs: label them as such and never mix them into the laptop rows.
+
+### GitHub Actions runners (shared VMs, 2027-01-01)
+
+Not real machines: label every use of these rows as a GitHub runner VM. Raw: [bench/results/ci/](../bench/results/ci/). Both from `python scripts/bench.py --models models`, 3 warm clips per case, median, in the bench workflow on PR #5.
+
+Windows VM: Microsoft Corporation Virtual Machine, AMD EPYC 9V45 (2 cores / 4 threads), 16 GB, Windows Server 2025 Datacenter 10.0.26100, image win25-vs2026 20261213.340.1, Blood 0.0.28 (#905363dd), Clang 20.1.8. macOS VM: VirtualMac2,1, Apple M1 (Virtual), 3 cores, 7 GB, macOS 26.7.3, image macos26 20261215.0569.1, Blood 0.0.28 (#43475fb3), Apple clang 21.0.0. The macOS VM's GPU is Apple's paravirtual Metal device.
+
+| ID | Metric | Value |
+| --- | --- | --- |
+| V1 | Windows VM, warm, CPU | en 651 ms; ru 712; hi 1141; hi-Deva 1183; ur 725; zh-Hans 868; ja 1277; ja-Hira 1282; ja-Kana 1277. RTF 0.12–0.23. 9/9 match |
+| V2 | Windows VM, engine peak working set | 292–358 MB |
+| V3 | macOS VM, warm, Metal encoder + CPU decoder (default) | en 318 ms (encoder 43, decoder 238); ru 479; hi 518; hi-Deva 846; ur 413; zh-Hans 536. RTF 0.06–0.12. All match |
+| V4 | macOS VM, warm, `--cpu` | en 1253 ms (encoder 989); ru 1926; hi 2782; hi-Deva 2707; ur 1202; zh-Hans 1706. RTF 0.23–0.40. All match |
+| V5 | macOS VM, Japanese pack | CPU in both runs: this pack has no Metal path yet. ja 2201 / 2607 ms; ja-Hira 3179 / 2652; ja-Kana 1924 / 1884. All match |
+| V6 | macOS VM, engine resident memory | Metal 541–608 MB (shared GPU buffers count toward RSS); `--cpu` 324–395 MB |
+| V7 | macOS VM, load | Metal 358–864 ms (pipeline build); `--cpu` 254–549 ms |
+
+Reading: on Apple Silicon the Metal encoder is 23–47× faster than the CPU encoder on the same VM, so the CPU decoder becomes the bottleneck (238–763 ms). On Windows the encoder is still 70–80% of the time. Real Macs and real Windows PCs with GPUs are unmeasured.
 
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency after a spoken utterance, WER, Metal decoder on Apple Silicon.
 
@@ -214,4 +235,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L46–L49: Blood tinypar probability and format match, plus wall times. |
 | 2027-01-01 | Rule added: every benchmark row must name the machine spec. Local rows attach system and RAM screenshots when possible. |
 | 2027-01-01 | L61–L68: rewrite P0 file pass, peak RAM, idle hub/overlay RAM, binary sizes, and UI screenshots. |
+| 2027-01-01 | V1–V7: first GitHub runner VM results, Windows (CPU) and macOS (Metal and `--cpu`). |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |

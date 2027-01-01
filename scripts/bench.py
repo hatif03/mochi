@@ -154,7 +154,8 @@ def main():
             med = lambda k: round(statistics.median(r[k] for r in warm))
             audio = warm[0]["audio_ms"]
             rows.append({
-                "pack": pack, "lang": lang, "device": load.get("device", "cpu"), "load_ms": load.get("load_ms"),
+                "pack": pack, "lang": lang, "mode": "--cpu" if cpu else "default", "device": load.get("device", "cpu"),
+                "load_ms": load.get("load_ms"),
                 "audio_ms": audio, "cold_ms": replies[0]["total_ms"], "warm_ms": med("total_ms"),
                 "vad_ms": med("vad_ms"), "enc_ms": med("enc_ms"), "dec_ms": med("dec_ms"),
                 "rtf": round(med("total_ms") / audio, 3) if audio else None,
@@ -171,7 +172,7 @@ def main():
     gpus = ", ".join(m.get("gpus") or []) or "none found"
     ram = f"{m.get('ram_bytes', 0) / 1073741824:.0f} GB" if m.get("ram_bytes") else "?"
     cores = f"{m.get('cores', '?')} cores / {m.get('threads', '?')} threads"
-    if m.get("p_cores"):
+    if m.get("p_cores") and m.get("e_cores"):
         cores += f" ({m['p_cores']}P + {m['e_cores']}E)"
     md = [f"### {m.get('model', '?')} · {m.get('os_name', m['os'])} · {when}", "",
           f"- CPU: {m.get('cpu', '?')}, {cores}", f"- RAM: {ram}", f"- GPU: {gpus}",
@@ -179,10 +180,10 @@ def main():
     if m.get("ci"):
         md.append(f"- Machine: {m['ci']} (a shared VM; numbers vary run to run)")
     md += [f"- Command: `{doc['command']}` ({a.runs} warm runs, median)", "",
-           "| Language | Device | Audio | Load | Cold | Warm | VAD | Encoder | Decoder | RTF | Oracle | Engine RAM |",
-           "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|"]
+           "| Language | Run | Device | Audio | Load | Cold | Warm | VAD | Encoder | Decoder | RTF | Oracle | Engine RAM |",
+           "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|"]
     for r in rows:
-        md.append(f"| {r['lang']} | {r['device']} | {r['audio_ms']} ms | {r['load_ms']} ms | {r['cold_ms']} ms | {r['warm_ms']} ms | "
+        md.append(f"| {r['lang']} | {r['mode']} | {r['device']} | {r['audio_ms']} ms | {r['load_ms']} ms | {r['cold_ms']} ms | {r['warm_ms']} ms | "
                   f"{r['vad_ms']} | {r['enc_ms']} | {r['dec_ms']} | {r['rtf']} | {'match' if r['match'] else 'differs'} | "
                   f"{r['resident_mb'] if r['resident_mb'] is not None else '?'} MB |")
     md += ["", "Disk: " + ", ".join(f"{k} {v / 1048576:.1f} MB" for k, v in disk.items())]

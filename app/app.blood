@@ -1431,6 +1431,17 @@ priv fn app_loop(dir: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sy
     code
 }
 
+/// 20 ms while something moves (listening, working, downloading, the live setup pages), 50 ms
+/// idle: an idle tick costs about 1.8 ms, so 20 ms kept a core 9% busy. Key events queue in the
+/// hook, so the slow tick only delays noticing a press, by at most 50 ms.
+/// ponytail: polling; wake the loop from the hook thread (Shell.fd or an event) to idle at ~0%.
+priv fn tick_ms(s: AppState) -> i64 {
+    let live = s.holding || s.hands_free || s.bar != BarPhase.Hidden || s.dl.active || s.paste.due_ns > 0
+    let setup = s.onboarding && (s.page == Page.Mic || s.page == Page.Keys || s.page == Page.Try || s.page == Page.Download)
+    let loading = s.eng.alive && !s.eng.ready
+    if live || setup || loading { 20 } else { 50 }
+}
+
 priv fn app_run(dir: str, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } {
     hook_start() catch { HostError { .. } => () }
     defer hook_stop()
@@ -1458,7 +1469,7 @@ priv fn app_run(dir: str, mut k: Kids) -> u8 needs { HostIo, std.sys.Fs, std.sys
         r.sh.window_with(Win.Main, "Mochi", main_spec(s.main_visible))
         r.sh.on_close(if s.onboarding { Msg.Quit } else { Msg.HideMain })
         r.sh.window_with(Win.Bar, "Mochi", bar_spec(at, showing && placed))
-        r.sh.every("tick", std.time.millis(20), Msg.Tick)
+        r.sh.every("tick", std.time.millis(tick_ms(s)), Msg.Tick)
         r.reconcile_windows()
         if !opened {
             if !r.is_open(Win.Main) { return 2u8 }
