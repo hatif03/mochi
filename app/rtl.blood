@@ -1,0 +1,311 @@
+// Right-to-left dictations on screen.
+//
+// The UI library's Windows text path (DirectWrite) shapes every run left to right and never
+// reorders, so an Arabic, Urdu, Persian or Hebrew line comes out mirrored there, its closing
+// period on the right; its macOS path (Core Text) lays such text out itself. So on Windows a box
+// gets that text already in visual order, with Arabic letters in their joined forms
+// (dictation_text in app.blood). Only what is drawn changes: the text Mochi keeps, searches,
+// copies and pastes is the text as it was said.
+
+namespace mochi
+
+/// Whether a paragraph reads right to left: its first strong character is right-to-left
+/// (UAX #9 P2), as in Arabic, Urdu, Persian or Hebrew.
+pub fn reads_rtl(text: str) -> bool {
+    for c in text.chars() {
+        let u: u32 = c
+        let cls = ui.tokens.bidi_class(u)
+        if cls == ui.tokens.BIDI_L { return false }
+        if cls == ui.tokens.BIDI_R || cls == ui.tokens.BIDI_AL { return true }
+    }
+    false
+}
+
+/// Whether any letter in `text` is right-to-left, so that Windows would draw it mirrored.
+pub fn has_rtl(text: str) -> bool {
+    for c in text.chars() {
+        let u: u32 = c
+        if u >= ui.tokens.BIDI_RTL_MIN_CP {
+            let cls = ui.tokens.bidi_class(u)
+            if cls == ui.tokens.BIDI_R || cls == ui.tokens.BIDI_AL { return true }
+        }
+    }
+    false
+}
+
+/// `line` with each Arabic-script letter in the presentation form its neighbours join it in
+/// (isolated, final, initial or medial, and the lam-alef ligatures), so that a renderer that does
+/// not shape right-to-left text still draws it joined. Marks stay after their letter and do not
+/// break a join; letters without presentation forms are left as they are.
+pub fn arabic_forms(line: str) -> str {
+    let cps: Vec<u32> = []
+    for c in line.chars() {
+        let u: u32 = c
+        cps.push(u)
+    }
+    let out = ""
+    let i: u64 = 0
+    while i < cps.len() {
+        let u = cps[i]
+        let f = forms_of(u)
+        let j = letter_after(cps, i)
+        let next: u32 = if j < cps.len() { cps[j] } else { 0 }
+        let joined = joins_next(letter_before(cps, i))
+        let lig = lam_alef(u, next)
+        if f.1 == 0 {
+            push_cp(mut out, u)
+            i += 1
+        } else if lig != 0 {
+            push_cp(mut out, if joined { lig + 1 } else { lig })
+            for k in i + 1..j { push_cp(mut out, cps[k]) }
+            i = j + 1
+        } else {
+            let on = joins_prev(next)
+            let form: u32 = if f.1 == 1 {
+                f.0
+            } else if f.1 == 2 {
+                if joined { f.0 + 1 } else { f.0 }
+            } else if joined && on {
+                f.0 + 3
+            } else if joined {
+                f.0 + 1
+            } else if on {
+                f.0 + 2
+            } else {
+                f.0
+            }
+            push_cp(mut out, form)
+            i += 1
+        }
+    }
+    out
+}
+
+/// One line in visual left-to-right order, for a renderer that draws strictly left to right:
+/// UAX #9 levels resolved over its grapheme clusters (ui.tokens), runs reordered (L2), each
+/// right-to-left run reversed cluster by cluster so marks stay after their letter, and brackets
+/// in it mirrored (L4). `rtl` is the direction of the paragraph the line belongs to.
+pub fn visual_line(line: str, rtl: bool) -> str {
+    let parts: Vec<str> = []
+    let levels: Vec<u8> = []
+    let cur = ""
+    let bc = ui.tokens.BidiCluster.new()
+    for c in line.chars() {
+        let u: u32 = c
+        let joins = ui.tokens.bidi_class(u) == ui.tokens.BIDI_NSM || u == 0x200D
+        if !joins && cur.len() > 0 {
+            parts.push(cur.clone())
+            levels.push(bc.finish())
+            cur = ""
+            bc = ui.tokens.BidiCluster.new()
+        }
+        std.text.push_char(mut cur, c)
+        bc.push(u)
+    }
+    if cur.len() > 0 {
+        parts.push(cur.clone())
+        levels.push(bc.finish())
+    }
+    ui.tokens.bidi_resolve_implicit_in_place(mut levels, rtl)
+    let runs: Vec<ui.tokens.BidiRun> = []
+    ui.tokens.bidi_coalesce_and_reorder(levels, mut runs)
+    let out = ""
+    for r in runs {
+        if r.is_rtl() {
+            let k: u64 = r.start + r.len
+            while k > r.start {
+                k -= 1
+                out.push(mirrored(parts[k]))
+            }
+        } else {
+            for k in r.start..r.start + r.len { out.push(parts[k]) }
+        }
+    }
+    out
+}
+
+/// One paragraph's words in lines no wider than `max` points, filled greedily, given each word's
+/// width and a space's. A word wider than `max` gets a line of its own.
+pub fn wrap_words(words: Vec<str>, widths: Vec<f32>, space: f32, max: f32) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    let w: f32 = 0.0
+    for i in 0u64..words.len() {
+        if line.len() > 0 && w + space + widths[i] > max {
+            lines.push(line.clone())
+            line = ""
+            w = 0.0
+        }
+        if line.len() > 0 {
+            line.push(" ")
+            w += space
+        }
+        line.push(words[i])
+        w += widths[i]
+    }
+    if line.len() > 0 || lines.len() == 0 { lines.push(line.clone()) }
+    lines
+}
+
+/// An Arabic-script letter's isolated presentation form, and how many forms follow it in order
+/// (isolated, final, initial, medial): 1 for a letter that never joins, 2 for one that joins only
+/// the letter before it, 4 for one that joins both sides. (0, 0) for anything else.
+priv fn forms_of(u: u32) -> (u32, u8) {
+    match u {
+        0x0621 => (0xFE80, 1)
+        0x0622 => (0xFE81, 2)
+        0x0623 => (0xFE83, 2)
+        0x0624 => (0xFE85, 2)
+        0x0625 => (0xFE87, 2)
+        0x0626 => (0xFE89, 4)
+        0x0627 => (0xFE8D, 2)
+        0x0628 => (0xFE8F, 4)
+        0x0629 => (0xFE93, 2)
+        0x062A => (0xFE95, 4)
+        0x062B => (0xFE99, 4)
+        0x062C => (0xFE9D, 4)
+        0x062D => (0xFEA1, 4)
+        0x062E => (0xFEA5, 4)
+        0x062F => (0xFEA9, 2)
+        0x0630 => (0xFEAB, 2)
+        0x0631 => (0xFEAD, 2)
+        0x0632 => (0xFEAF, 2)
+        0x0633 => (0xFEB1, 4)
+        0x0634 => (0xFEB5, 4)
+        0x0635 => (0xFEB9, 4)
+        0x0636 => (0xFEBD, 4)
+        0x0637 => (0xFEC1, 4)
+        0x0638 => (0xFEC5, 4)
+        0x0639 => (0xFEC9, 4)
+        0x063A => (0xFECD, 4)
+        0x0641 => (0xFED1, 4)
+        0x0642 => (0xFED5, 4)
+        0x0643 => (0xFED9, 4)
+        0x0644 => (0xFEDD, 4)
+        0x0645 => (0xFEE1, 4)
+        0x0646 => (0xFEE5, 4)
+        0x0647 => (0xFEE9, 4)
+        0x0648 => (0xFEED, 2)
+        // Alef maksura joins both sides in Unicode, but it ends a word in Arabic writing.
+        0x0649 => (0xFEEF, 2)
+        0x064A => (0xFEF1, 4)
+        // Persian and Urdu letters (Arabic Presentation Forms-A).
+        0x0679 => (0xFB66, 4)
+        0x067E => (0xFB56, 4)
+        0x0686 => (0xFB7A, 4)
+        0x0688 => (0xFB88, 2)
+        0x0691 => (0xFB8C, 2)
+        0x0698 => (0xFB8A, 2)
+        0x06A9 => (0xFB8E, 4)
+        0x06AF => (0xFB92, 4)
+        0x06BA => (0xFB9E, 2)
+        0x06BE => (0xFBAA, 4)
+        0x06C0 => (0xFBA4, 2)
+        0x06C1 => (0xFBA6, 4)
+        0x06CC => (0xFBFC, 4)
+        0x06D2 => (0xFBAE, 2)
+        0x06D3 => (0xFBB0, 2)
+        _ => (0, 0)
+    }
+}
+
+/// The isolated lam-alef ligature for a lam followed by this alef (its final form is the next
+/// code point), or 0.
+priv fn lam_alef(u: u32, next: u32) -> u32 {
+    if u != 0x0644 { return 0 }
+    match next {
+        0x0622 => 0xFEF5
+        0x0623 => 0xFEF7
+        0x0625 => 0xFEF9
+        0x0627 => 0xFEFB
+        _ => 0
+    }
+}
+
+/// Whether `u` joins the letter after it: a letter that joins both sides, a tatweel or a ZWJ.
+priv fn joins_next(u: u32) -> bool { forms_of(u).1 == 4 || u == 0x0640 || u == 0x200D }
+
+/// Whether `u` joins the letter before it.
+priv fn joins_prev(u: u32) -> bool {
+    let n = forms_of(u).1
+    n == 2 || n == 4 || u == 0x0640 || u == 0x200D
+}
+
+/// The nearest code point before `i` that is not a mark, or 0.
+priv fn letter_before(cps: Vec<u32>, i: u64) -> u32 {
+    let k: u64 = i
+    while k > 0 {
+        k -= 1
+        if ui.tokens.bidi_class(cps[k]) != ui.tokens.BIDI_NSM { return cps[k] }
+    }
+    0
+}
+
+/// The index of the nearest code point after `i` that is not a mark, or `cps.len()`.
+priv fn letter_after(cps: Vec<u32>, i: u64) -> u64 {
+    let k: u64 = i + 1
+    while k < cps.len() && ui.tokens.bidi_class(cps[k]) == ui.tokens.BIDI_NSM { k += 1 }
+    k
+}
+
+/// A bracket's mirror image, drawn in a right-to-left run (UAX #9 L4).
+priv fn mirrored(p: str) -> str {
+    match p {
+        "(" => ")"
+        ")" => "("
+        "[" => "]"
+        "]" => "["
+        "{" => "}"
+        "}" => "{"
+        "<" => ">"
+        ">" => "<"
+        "«" => "»"
+        "»" => "«"
+        _ => p.clone()
+    }
+}
+
+priv fn push_cp(mut s: str, u: u32) {
+    let ok: bool = u <= 1114111 && (u < 55296 || u > 57343)
+    std.text.push_char(mut s, std.text.Char(if ok { u } else { 65533 }))
+}
+
+test "a right-to-left line is put in visual order" {
+    assert visual_line("hello, world", false) == "hello, world"
+    assert visual_line("שלום.", true) == ".םולש"
+    assert visual_line("I said שלום today", false) == "I said םולש today"
+    assert visual_line("עמוד 12", true) == "12 דומע"
+    assert visual_line("(שלום)", true) == "(םולש)"
+    assert visual_line(arabic_forms("بَب."), true) == ".\u{FE90}\u{FE91}\u{064E}"
+    assert visual_line("", true) == ""
+}
+
+test "Arabic letters take the forms their neighbours join them in" {
+    assert arabic_forms("ب") == "\u{FE8F}"
+    assert arabic_forms("بب") == "\u{FE91}\u{FE90}"
+    assert arabic_forms("ببب") == "\u{FE91}\u{FE92}\u{FE90}"
+    assert arabic_forms("دب") == "\u{FEA9}\u{FE8F}"
+    assert arabic_forms("بد") == "\u{FE91}\u{FEAA}"
+    assert arabic_forms("لا") == "\u{FEFB}"
+    assert arabic_forms("بلا") == "\u{FE91}\u{FEFC}"
+    assert arabic_forms("بَب") == "\u{FE91}\u{064E}\u{FE90}"
+    assert arabic_forms("پی") == "\u{FB58}\u{FBFD}"
+    assert arabic_forms("a b") == "a b"
+}
+
+test "which text reads right to left" {
+    assert reads_rtl("بإمكانك أن ترى.")
+    assert reads_rtl("12 שלום")
+    assert !reads_rtl("Mochi said مرحبا")
+    assert has_rtl("Mochi said مرحبا")
+    assert !has_rtl("For the launch, we still need to:")
+}
+
+test "a paragraph wraps greedily at its spaces" {
+    let widths: Vec<f32> = [20.0, 20.0, 20.0]
+    assert wrap_words(["aa", "bb", "cc"], widths, 5.0, 46.0) == ["aa bb", "cc"]
+    let one: Vec<f32> = [90.0]
+    assert wrap_words(["wide"], one, 5.0, 46.0) == ["wide"]
+    let blank: Vec<f32> = [0.0]
+    assert wrap_words([""], blank, 5.0, 46.0) == [""]
+}

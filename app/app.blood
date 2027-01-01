@@ -1516,7 +1516,7 @@ priv fn draw_try(s: AppState, mut v: ui.View<Msg>) {
     let mute = v.style(mute_style())
     let faint = v.style(faint_style())
     let card = v.style(tint_card_style())
-    let big = v.style(ui.Style.plain().with_color(ink()).with_font(ui.Font.sized(18.0, ui.FACE_REGULAR)))
+    let big = ui.Style.plain().with_color(ink()).with_font(ui.Font.sized(18.0, ui.FACE_REGULAR))
     v.text("t", "Try it", title)
     v.text_box("l", "Hold ${talk_label(s.os, s.setup.preset)} and say: \"Let's meet on Tuesday at three, period. Bring the draft, um, the second draft.\"", ui.Sizing.Fill, ui.Sizing.Hug, lead)
     v.col("pad", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Fixed { pt: 190.0 })) { mut v =>
@@ -1528,8 +1528,8 @@ priv fn draw_try(s: AppState, mut v: ui.View<Msg>) {
             v.canvas("w", ui.Size.new(120.0, 40.0), |mut c, t| { paint_dots(mut c, t.ns, 120.0, 40.0, anko()) })
             v.text("h", "Turning speech into text...", mute)
         } else if s.try_text.len() > 0 {
-            v.text_box("out", s.try_text, ui.Sizing.Fill, ui.Sizing.Hug, big)
-            if s.try_raw != s.try_text { v.text_box("raw", "Heard: ${s.try_raw}", ui.Sizing.Fill, ui.Sizing.Hug, faint) }
+            dictation_text(s, mut v, "out", s.try_text, TRY_TEXT_W, big)
+            if s.try_raw != s.try_text { dictation_text(s, mut v, "raw", "Heard: ${s.try_raw}", TRY_TEXT_W, faint_style()) }
             v.text_box("note", s.try_note, ui.Sizing.Fill, ui.Sizing.Hug, mute)
         } else {
             v.text("ph", "Your words will appear here.", faint)
@@ -1662,7 +1662,7 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
         for i in 0u64..n {
             let it = s.hist.items[i].clone()
             v.col_at("it", i, ui.Box.col(4.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
-                v.text_box("x", it.text, ui.Sizing.Fill, ui.Sizing.Hug, body)
+                dictation_text(s, mut v, "x", it.text, HOME_TEXT_W, body_style())
                 v.text("m", item_meta(it, false), faint)
             }
         }
@@ -1674,7 +1674,6 @@ priv fn draw_history(s: AppState, mut v: ui.View<Msg>) {
     let title = v.style(title_style())
     let mute = v.style(mute_style())
     let faint = v.style(faint_style())
-    let body = v.style(body_style())
     let card = v.style(card_style())
     let small = v.style(small_btn_style())
     let field = v.style(field_style())
@@ -1702,7 +1701,7 @@ priv fn draw_history(s: AppState, mut v: ui.View<Msg>) {
         shown += 1
         v.row_at("it", i, ui.Box.row(12.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug).with_align(ui.Align.Center)) { mut v =>
             v.col("c", ui.Box.col(4.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
-                v.text_box("x", it.text, ui.Sizing.Fill, ui.Sizing.Hug, body)
+                dictation_text(s, mut v, "x", it.text, HIST_TEXT_W, body_style())
                 v.text("m", item_meta(it, true), faint)
             }
             v.button_styled("copy", "Copy", small, Msg.Copy { ix: i })
@@ -1710,6 +1709,42 @@ priv fn draw_history(s: AppState, mut v: ui.View<Msg>) {
         }
     }
     if s.hist.items.len() > 0 && shown == 0 { v.text("nomatch", "No dictation matches that search.", faint) }
+}
+
+// Where Windows wraps right-to-left text: a little under the narrowest each text box gets, in the
+// narrowest window (880 pt), so the UI library never wraps a line again: a Recent card on Home
+// (576 pt), a History row beside its Copy and Delete buttons (about 436 pt), the Try page's card
+// (412 pt).
+priv const HOME_TEXT_W: f32 = 520.0
+priv const HIST_TEXT_W: f32 = 400.0
+priv const TRY_TEXT_W: f32 = 400.0
+
+/// Dictated text in a box, in `st`: right-aligned when it reads right to left, and on Windows,
+/// where the UI library lays every run out left to right, handed over already in visual order.
+priv fn dictation_text(s: AppState, mut v: ui.View<Msg>, key: str, text: str, max: f32, st: ui.Style) {
+    let style = v.style(if reads_rtl(text) { ui.Style { text_align: .Some(ui.TextAlign.Right), ..st } } else { st })
+    if s.os is .Windows && has_rtl(text) {
+        v.text_box(key, visual_text(mut v, text, max, st.font), ui.Sizing.Fill, ui.Sizing.Hug, style)
+    } else {
+        v.text_box(key, text, ui.Sizing.Fill, ui.Sizing.Hug, style)
+    }
+}
+
+/// `text` as Windows has to be given it to draw right-to-left letters the right way round: each
+/// paragraph's Arabic letters joined, wrapped at `max` points in `font`, each line in visual order.
+// ponytail: wraps at the narrowest window's width, so the lines stay that short in a wider window.
+// Delete once the UI library's DirectWrite path does bidi, as its Core Text path does.
+priv fn visual_text(mut v: ui.View<Msg>, text: str, max: f32, font: ui.Font) -> str {
+    let space = v.measure_text(" ", font)
+    let lines: Vec<str> = []
+    for p in text.split("\n") {
+        let rtl = reads_rtl(p)
+        let words = arabic_forms(p).split(" ")
+        let widths: Vec<f32> = []
+        for w in words { widths.push(v.measure_text(w, font)) }
+        for l in wrap_words(words, widths, space, max) { lines.push(visual_line(l, rtl)) }
+    }
+    std.text.join(lines, "\n")
 }
 
 priv fn draw_dictionary(s: AppState, mut v: ui.View<Msg>) {
