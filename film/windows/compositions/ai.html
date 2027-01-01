@@ -1,0 +1,158 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .stage {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0px 0px 200px 0px);
+    }
+    .mover,
+    .cam {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: 0 0;
+    }
+    /* The window box and its renders are placed from PAGE in the script below. */
+    .win {
+      position: absolute;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 10px 24px rgba(28, 20, 23, 0.35);
+    }
+    .win img {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: block;
+    }
+    #ai-mark {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100px;
+      background: var(--blush, #c9475a);
+      transform-origin: 0 50%;
+    }
+    .title {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 886px;
+      height: 80px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 900;
+      font-size: 64px;
+      line-height: 80px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .title .line,
+    .title .w {
+      display: inline-block;
+    }
+  </style>
+  <div id="root" data-composition-id="ai" data-width="1920" data-height="1080">
+    <div id="ai-stage" class="stage">
+      <div id="ai-in" class="mover">
+        <div id="ai-cam" class="cam">
+          <div id="ai-win" class="win" data-layout-allow-overflow>
+            <!-- Mochi's Settings page, rendered by the app itself (MOCHI_UI_TEST=1 --headless-render): AI formatting off, then on -->
+            <img id="ai-off" class="clip" src="assets/ui/settings-ai-off.png" alt="Mochi's Settings page with AI formatting off" data-start="0" data-duration="1.6" data-track-index="0" />
+            <img id="ai-on" class="clip" src="assets/ui/settings-ai-on.png" alt="Mochi's Settings page with AI formatting on and the provider list" data-start="1.6" data-duration="8.9" data-track-index="0" />
+          </div>
+          <div id="ai-mark"></div>
+        </div>
+      </div>
+    </div>
+    <div id="ai-t1" class="title clip" data-start="0.3" data-duration="1.65" data-track-index="1"><span class="line"><span class="w">Want</span> <span class="w">it</span> <span class="w">structured?</span></span></div>
+    <div id="ai-t2" class="title clip" data-start="2.05" data-duration="5.9" data-track-index="1"><span class="line"><span class="w">Bring</span> <span class="w">your</span> <span class="w">own</span> <span class="w">AI</span> <span class="w">model</span></span></div>
+    <div id="ai-t3" class="title clip" data-start="8.05" data-duration="2.15" data-track-index="1"><span class="line"><span class="w">Or</span> <span class="w">any</span> <span class="w">compatible</span> <span class="w">server</span></span></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- From the renders (assets/ui/settings-ai-*.png, 2000 px = 1000 pt) ----
+      const PAGE = { w: 2000, h: 2000, scale: 0.57, top: 62 };
+      const ROW = [1212, 1213]; // the provider row, centred on the Writing card
+      // Under each name as the voice says it (x0, x1 in source pixels), then the server's address.
+      const NAMES = [
+        [3.37, 539, 616, 1252], // OpenAI
+        [4.09, 684, 788, 1252], // Anthropic
+        [4.73, 854, 927, 1252], // Gemini
+        [5.45, 994, 1123, 1252], // OpenRouter
+        [7.29, 1189, 1261, 1252], // Ollama
+        [8.01, 1337, 1448, 1252], // Custom
+        [9.05, 633, 846, 1332], // https://api.ifm.ai/v1
+      ];
+      // ---- End of the render numbers ----
+      const boxW = PAGE.w * PAGE.scale;
+      const left = (1920 - boxW) / 2;
+      const px = (n) => `${n}px`;
+      const sx = (x) => left + x * PAGE.scale;
+      const sy = (y) => PAGE.top + y * PAGE.scale;
+      Object.assign(document.querySelector("#ai-win").style, { left: px(left), top: px(PAGE.top), width: px(boxW), height: px(PAGE.h * PAGE.scale) });
+      document.querySelectorAll("#ai-win img").forEach((im) => Object.assign(im.style, { width: px(boxW), height: px(PAGE.h * PAGE.scale) }));
+      const thick = 6 * PAGE.scale;
+      Object.assign(document.querySelector("#ai-mark").style, { height: px(thick), borderRadius: px(thick / 2) });
+
+      // Camera: centre source point (x, y) at screen (tx, ty), scale s.
+      const at = ([x, y], s, tx, ty) => ({ x: tx - s * sx(x), y: ty - s * sy(y), scale: s });
+      const wide = { x: 0, y: 0, scale: 1 };
+      // At 2x the Model row sits just above the caption band and the saved-key line stays below it.
+      const row = at(ROW, 2, 960, 600);
+      const row2 = at(ROW, 2.06, 960, 600);
+      const chain = (sel, segs) =>
+        segs.forEach(([a, b, from, to, ease], i) =>
+          tl.fromTo(
+            sel,
+            { ...from },
+            { ...to, duration: b - a - (i < segs.length - 1 ? 1e-4 : 0), ease, immediateRender: i === 0 },
+            a,
+          ),
+        );
+      chain("#ai-cam", [
+        [0, 0.35, wide, wide, "none"],
+        [0.35, 1.15, wide, row, "power2.inOut"],
+        [1.15, 10.5, row, row2, "sine.inOut"],
+      ]);
+
+      // Whip in from the right, whip out to the left.
+      tl.fromTo("#ai-in", { x: 2000 }, { x: 0, duration: 0.6, ease: "expo.out" }, 0);
+      tl.fromTo("#ai-in", { x: 0 }, { x: -2500, duration: 0.3, ease: "power3.in", immediateRender: false }, 10.2);
+
+      // One blush line moves from name to name with the voice.
+      const mark = (x0, x1, y) => ({ x: sx(x0), y: sy(y) - thick / 2, scaleX: ((x1 - x0) * PAGE.scale) / 100 });
+      const [t0, a0, b0, y0] = NAMES[0];
+      tl.set("#ai-mark", { ...mark(a0, b0, y0), scaleX: 0 }, 0);
+      tl.fromTo("#ai-mark", { scaleX: 0 }, { scaleX: mark(a0, b0, y0).scaleX, duration: 0.22, ease: "power2.out", immediateRender: false }, t0);
+      NAMES.slice(1).forEach(([t, a, b, y]) => tl.to("#ai-mark", { ...mark(a, b, y), duration: 0.24, ease: "power2.inOut" }, t));
+
+      // Captions rise word by word (talk blurs in per word, setup brightens, private blurs in whole).
+      document.querySelectorAll('.title[id^="ai-t"]').forEach((el) => {
+        const tin = Number(el.dataset.start);
+        const tout = tin + Number(el.dataset.duration) - 0.2;
+        tl.fromTo(`#${el.id} .w`, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.2, stagger: 0.06, ease: "power3.out" }, tin);
+        tl.fromTo(
+          `#${el.id} .line`,
+          { opacity: 1, filter: "blur(0px)" },
+          { opacity: 0, filter: "blur(6px)", duration: 0.15, ease: "power2.in", immediateRender: false },
+          tout,
+        );
+      });
+
+      window.__timelines["ai"] = tl;
+    })();
+  </script>
+</template>

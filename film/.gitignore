@@ -5,3 +5,10 @@
 */.thumbnails/
 */.transcode-cache/
 */node_modules/
+*/.waveform-cache/
+# Third-party music stays out of the repository: the catalog track and the bed looped from it
+# (film/README.md says how to fetch and rebuild them). The render carries the music.
+*/.media/
+*/assets/bgm/
+# The raw voice takes, their masters and the model packs used for the dictation runs.
+record/

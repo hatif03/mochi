@@ -65,13 +65,17 @@
       line-height: 48px;
       color: var(--anko, #7a1f2b);
     }
-    #end-note {
-      top: 898px;
+    #end-note,
+    #end-note2 {
+      top: 880px;
       height: 36px;
       font-weight: 400;
       font-size: 28px;
       line-height: 36px;
       color: var(--ink-faint, #8c8286);
+    }
+    #end-note2 {
+      top: 920px;
     }
   </style>
   <div
@@ -79,7 +83,7 @@
     data-composition-id="end"
     data-width="1920"
     data-height="1080"
-    data-composition-variables='[{"id":"end-note","type":"string","label":"How it was recorded (the small line)","default":"Recorded on a Core i5 laptop. Text-to-speech voice, scripted keys, sped-up setup."}]'
+    data-composition-variables='[{"id":"end-note","type":"string","label":"How it was made (first small line)","default":"Recorded on a Core i5 laptop. First scenes: dictated by text-to-speech, keys by script, setup sped up."},{"id":"end-note2","type":"string","label":"How it was made (second small line)","default":"Dictations: recordings run through Mochi, in windows it drew itself; each wait as measured."}]'
   >
     <div id="end-ground"></div>
     <div id="end-white"></div>
@@ -93,9 +97,10 @@
       </svg>
     </div>
     <div id="end-wordline" class="end-line"><span id="end-word">Mochi</span></div>
-    <div id="end-what" class="end-line">Private dictation for Windows and Mac</div>
+    <div id="end-what" class="end-line">Private dictation for Windows, Mac and Linux</div>
     <div id="end-where" class="end-line">Free and open source · github.com/hatif03/mochi</div>
-    <div id="end-note" class="end-line" data-var-text="end-note">Recorded on a Core i5 laptop. Text-to-speech voice, scripted keys, sped-up setup.</div>
+    <div id="end-note" class="end-line" data-var-text="end-note">Recorded on a Core i5 laptop. First scenes: dictated by text-to-speech, keys by script, setup sped up.</div>
+    <div id="end-note2" class="end-line" data-var-text="end-note2">Dictations: recordings run through Mochi, in windows it drew itself; each wait as measured.</div>
   </div>
   <script>
     (() => {
@@ -119,6 +124,7 @@
         ["#end-what", 0.9],
         ["#end-where", 1.1],
         ["#end-note", 1.3],
+        ["#end-note2", 1.45],
       ].forEach(([sel, t]) =>
         tl.fromTo(
           sel,

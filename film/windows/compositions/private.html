@@ -18,7 +18,7 @@
       height: 1080px;
       transform-origin: 0 0;
     }
-    /* The window box, its image and the underline are placed from TAKE in the script below. */
+    /* The window box, its renders and the underlines are placed from PAGE in the script below. */
     .win {
       position: absolute;
       overflow: hidden;
@@ -28,7 +28,15 @@
     }
     .win img {
       position: absolute;
+      left: 0;
       display: block;
+    }
+    .mark {
+      position: absolute;
+      left: 0;
+      top: 0;
+      background: var(--blush, #c9475a);
+      transform-origin: 0 50%;
     }
     .title {
       position: absolute;
@@ -49,69 +57,71 @@
     .title .w {
       display: inline-block;
     }
-    #private-mark {
+    /* The page's white becomes the end card's ground. */
+    #private-white {
       position: absolute;
-      background: var(--blush, #c9475a);
-      transform-origin: 0 50%;
+      inset: 0;
+      background: #fff;
     }
   </style>
   <div id="root" data-composition-id="private" data-width="1920" data-height="1080">
     <div id="private-stage" class="stage">
       <div id="private-cam" class="cam">
         <div id="private-win" class="win" data-layout-allow-overflow>
-          <img id="private-home" class="clip" src="assets/home.png" alt="Mochi's Home page" data-start="0" data-duration="4" data-track-index="0" />
+          <!-- Mochi's own renders (MOCHI_UI_TEST=1 --headless-render) after the three dictations: Home, then Settings scrolled to Privacy and data -->
+          <img id="private-home" class="clip" src="assets/ui/home.png" alt="Mochi's Home page with the three dictations" data-start="0" data-duration="2.3" data-track-index="0" />
+          <img id="private-settings" class="clip" src="assets/ui/settings-privacy.png" alt="Mochi's Settings page, Privacy and data" data-start="2.3" data-duration="4.7" data-track-index="0" />
         </div>
-        <div id="private-mark"></div>
+        <div id="private-mark1" class="mark"></div>
+        <div id="private-mark2" class="mark"></div>
       </div>
     </div>
-    <div id="private-t1" class="title clip" data-start="0.6" data-duration="2.75" data-track-index="1"><span class="line"><span class="w">Your</span> <span class="w">audio</span> <span class="w">stays</span> <span class="w">on</span> <span class="w">your</span> <span class="w">computer</span></span></div>
+    <div id="private-t1" class="title clip" data-start="0.45" data-duration="1.8" data-track-index="1"><span class="line"><span class="w">Your</span> <span class="w">audio</span> <span class="w">stays</span> <span class="w">on</span> <span class="w">your</span> <span class="w">computer</span></span></div>
+    <div id="private-t2" class="title clip" data-start="2.45" data-duration="4" data-track-index="1"><span class="line"><span class="w">Only</span> <span class="w">the</span> <span class="w">text</span> <span class="w">goes</span> <span class="w">to</span> <span class="w">your</span> <span class="w">AI</span> <span class="w">model</span></span></div>
+    <div id="private-white"></div>
   </div>
   <script>
     (() => {
       window.__timelines = window.__timelines || {};
       const tl = gsap.timeline({ paused: true });
 
-      // ---- From the footage (film/README.md, "Swap in new footage") ----
-      // home.png: a screenshot of the same window as take1, 1504 x 998, 2 px border cropped.
-      const TAKE = { w: 1504, h: 998, crop: 2, scale: 0.76, top: 62 };
-      // Match cut. FROM: where setup.html's last frame shows the Try sentence (screen centre, width).
-      // SENTENCE: the same sentence in Home's Recent list (source centre, width).
-      const FROM = { centre: [960, 382.24], width: 1.9 * 717 * 0.76 };
-      const SENTENCE = { centre: [668.5, 684], width: 557 };
-      const BYTES = [911, 490]; // the Cost card, "Audio sent to a server: 0 bytes"
-      const UNDERLINE = [586, 550, 648, 553]; // under "0 bytes": x0, y0, x1, y1
-      const PAGE = [915, 870]; // the empty page below Recent, where the camera dives
-      // ---- End of the footage numbers ----
-
-      const boxW = Math.floor((TAKE.w - 2 * TAKE.crop) * TAKE.scale);
-      const boxH = Math.floor((TAKE.h - 2 * TAKE.crop) * TAKE.scale);
-      const left = Math.floor((1920 - boxW) / 2);
+      // ---- From the renders (assets/ui/*.png, 2000 px = 1000 pt) ----
+      const PAGE = { w: 2000, h: 1360, scale: 0.57, top: 62 };
+      const COST = [1200, 600]; // Home's Cost card
+      const BYTES = [779, 856, 673]; // under "0 bytes": x0, x1, y
+      // settings-privacy.png is Settings from source row 1700, so Privacy and data fills the window.
+      const NOTE = [1200, 954]; // its lines, framed so the window runs on past the caption band
+      const TEXT = [680, 1154, 1201]; // under "the text of each dictation, never the audio"
+      // ---- End of the render numbers ----
+      const boxW = PAGE.w * PAGE.scale;
+      const left = (1920 - boxW) / 2;
       const px = (n) => `${n}px`;
-      // Source pixel (sx, sy) in window-box coordinates on the unmoved stage.
-      const sx = (x) => left + (x - TAKE.crop) * TAKE.scale;
-      const sy = (y) => TAKE.top + (y - TAKE.crop) * TAKE.scale;
-      Object.assign(document.querySelector("#private-win").style, { left: px(left), top: px(TAKE.top), width: px(boxW), height: px(boxH) });
-      Object.assign(document.querySelector("#private-home").style, {
-        left: px(-TAKE.crop * TAKE.scale),
-        top: px(-TAKE.crop * TAKE.scale),
-        width: px(TAKE.w * TAKE.scale),
-        height: px(TAKE.h * TAKE.scale),
-      });
-      const [x0, y0, x1, y1] = UNDERLINE;
-      Object.assign(document.querySelector("#private-mark").style, {
-        left: px(sx(x0)),
-        top: px(sy(y0)),
-        width: px((x1 - x0) * TAKE.scale),
-        height: px((y1 - y0) * TAKE.scale),
-        borderRadius: px(((y1 - y0) * TAKE.scale) / 2),
-      });
-
+      Object.assign(document.querySelector("#private-win").style, { left: px(left), top: px(PAGE.top), width: px(boxW), height: px(PAGE.h * PAGE.scale) });
+      document.querySelectorAll("#private-win img").forEach((im) => Object.assign(im.style, { top: "0px", width: px(boxW), height: px(PAGE.h * PAGE.scale) }));
+      // Source pixel to the unmoved stage.
+      const sx = (x) => left + x * PAGE.scale;
+      const sy = (y) => PAGE.top + y * PAGE.scale;
+      const thick = 6 * PAGE.scale;
+      [
+        ["#private-mark1", BYTES],
+        ["#private-mark2", TEXT],
+      ].forEach(([sel, [x0, x1, y]]) =>
+        Object.assign(document.querySelector(sel).style, {
+          left: px(sx(x0)),
+          top: px(sy(y) - thick / 2),
+          width: px((x1 - x0) * PAGE.scale),
+          height: px(thick),
+          borderRadius: px(thick / 2),
+        }),
+      );
       // Camera: centre source point (x, y) at screen (tx, ty), scale s.
       const at = ([x, y], s, tx, ty) => ({ x: tx - s * sx(x), y: ty - s * sy(y), scale: s });
-      const match = at(SENTENCE.centre, FROM.width / (SENTENCE.width * TAKE.scale), ...FROM.centre);
-      const bytes = at(BYTES, 1.9, 960, 440);
-      const white = at(PAGE, 5 / TAKE.scale, 960, 540); // the page's white fills the frame
-
+      const wide = { x: 0, y: 0, scale: 1 };
+      const cost = at(COST, 1.9, 960, 440);
+      const cost2 = at(COST, 1.96, 960, 440);
+      const note = at(NOTE, 1.9, 960, 440);
+      const note2 = at(NOTE, 1.96, 960, 440);
+      const close = at(NOTE, 2.6, 960, 440);
       const chain = (sel, segs) =>
         segs.forEach(([a, b, from, to, ease], i) =>
           tl.fromTo(
@@ -121,39 +131,34 @@
             a,
           ),
         );
+      // From the Arabic scene's whole window to Home, then a cut to Settings on the second sentence.
       chain("#private-cam", [
-        [0, 0.6, match, match, "none"],
-        [0.6, 1.4, match, bytes, "power2.inOut"],
-        [1.4, 3.5, bytes, bytes, "none"],
-        [3.5, 4, bytes, white, "power3.in"],
+        [0, 0.3, wide, wide, "none"],
+        [0.3, 1.1, wide, cost, "power2.inOut"],
+        [1.1, 2.3, cost, cost2, "sine.inOut"],
+        [2.3, 6.5, note, note2, "sine.inOut"],
+        [6.5, 7, note2, close, "power3.in"],
       ]);
+      // Each underline belongs to one page: "0 bytes" on Home, the AI formatting line on Settings.
+      tl.fromTo("#private-mark1", { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.35, ease: "power2.out" }, 1.45);
+      tl.set("#private-mark1", { opacity: 0 }, 2.3);
+      tl.fromTo("#private-mark2", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power2.out" }, 4.2);
+      // The caption band opens and the frame goes to the page's white as the camera closes in.
+      tl.fromTo("#private-stage", { clipPath: "inset(0px 0px 200px 0px)" }, { clipPath: "inset(0px 0px 0px 0px)", duration: 0.5, ease: "power3.in" }, 6.5);
+      tl.fromTo("#private-white", { opacity: 0 }, { opacity: 1, duration: 0.45, ease: "power2.in" }, 6.55);
 
-      tl.fromTo("#private-mark", { scaleX: 0 }, { scaleX: 1, duration: 0.35, ease: "power2.out" }, 1.6);
-
-      // The page becomes the end card's ground: the caption band opens as the camera dives in.
-      tl.fromTo(
-        "#private-stage",
-        { clipPath: "inset(0px 0px 200px 0px)" },
-        { clipPath: "inset(0px 0px 0px 0px)", duration: 0.5, ease: "power3.in" },
-        3.5,
-      );
-
-      // The caption blurs in whole; times come from its data-start and data-duration.
-      const cap = document.querySelector("#private-t1");
-      const tin = Number(cap.dataset.start);
-      const tout = tin + Number(cap.dataset.duration) - 0.2;
-      tl.fromTo(
-        "#private-t1 .line",
-        { opacity: 0, filter: "blur(8px)" },
-        { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power2.out" },
-        tin,
-      );
-      tl.fromTo(
-        "#private-t1 .line",
-        { opacity: 1, filter: "blur(0px)" },
-        { opacity: 0, filter: "blur(6px)", duration: 0.15, ease: "power2.in", immediateRender: false },
-        tout,
-      );
+      // Captions brighten word by word, as in setup; times come from each caption's data-start and data-duration.
+      document.querySelectorAll('.title[id^="private-t"]').forEach((el) => {
+        const tin = Number(el.dataset.start);
+        const tout = tin + Number(el.dataset.duration) - 0.2;
+        tl.fromTo(`#${el.id} .w`, { opacity: 0.2 }, { opacity: 1, duration: 0.12, stagger: 0.085, ease: "power1.out" }, tin);
+        tl.fromTo(
+          `#${el.id} .line`,
+          { opacity: 1, filter: "blur(0px)" },
+          { opacity: 0, filter: "blur(6px)", duration: 0.15, ease: "power2.in", immediateRender: false },
+          tout,
+        );
+      });
 
       window.__timelines["private"] = tl;
     })();
