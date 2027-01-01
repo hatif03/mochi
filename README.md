@@ -69,7 +69,7 @@ Time to turn a clip into text with the engine already loaded (Mochi keeps it loa
 | Engine memory, one pack loaded | 292 – 359 MB | 292 – 358 MB | 541 – 608 MB (Metal); 324 – 395 MB (`--cpu`) |
 | Oracle matches | 9 / 9 | 9 / 9 | 9 / 9 |
 
-<sub>Laptop: two runs two minutes apart, median of 3 warm clips each; the spread is real laptop noise. The VMs are shared GitHub runners, so treat them as indicative, not as a real PC or Mac. These are engine times, not yet the full release-to-paste time you feel. Windows GPUs are not used yet. On the Mac VM, Metal makes the encoder 23 to 47 times faster than the same VM's CPU, which leaves the CPU decoder as the next thing to speed up. Raw results: <a href="bench/results/">bench/results</a>. Every number, with the machine it came from: <a href="docs/METRICS.md">docs/METRICS.md</a>.</sub>
+<sub>Laptop: two runs two minutes apart, median of 3 warm clips each; the spread is real laptop noise. The VMs are shared GitHub runners, so treat them as indicative, not as a real PC or Mac: the same Windows bench on an EPYC 7763 runner took about twice as long (V8 in the ledger). These are engine times, not yet the full release-to-paste time you feel. Windows GPUs are not used yet. On the Mac VM, Metal makes the encoder 23 to 47 times faster than the same VM's CPU, which leaves the CPU decoder as the next thing to speed up. Raw results: <a href="bench/results/">bench/results</a>. Every number, with the machine it came from: <a href="docs/METRICS.md">docs/METRICS.md</a>.</sub>
 
 Measure your own machine (the record includes CPU, cores, RAM, GPU, OS, Blood and Clang versions, and leaves out your host and user name):
 

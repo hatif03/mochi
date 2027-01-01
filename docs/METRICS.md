@@ -146,6 +146,9 @@ Windows VM: Microsoft Corporation Virtual Machine, AMD EPYC 9V45 (2 cores / 4 th
 | V5 | macOS VM, Japanese pack | CPU in both runs: this pack has no Metal path yet. ja 2201 / 2607 ms; ja-Hira 3179 / 2652; ja-Kana 1924 / 1884. All match |
 | V6 | macOS VM, engine resident memory (RSS) | Metal 541–608 MB; `--cpu` 324–395 MB |
 | V7 | macOS VM, load | Metal 358–864 ms; `--cpu` 254–549 ms |
+| V8 | Windows VM on another host CPU: AMD EPYC 7763 (2 cores / 4 threads), same image, same engine code, bench run on commit 3b66677 | warm en 1344 ms; ru 1344; hi 2247; hi-Deva 2678; ur 1688; zh-Hans 1968; ja 3005; ja-Hira 2374; ja-Kana 2422. RTF 0.24–0.54, about twice V1. 9/9 match. Engine peak 292–358 MB. The macOS VM in the same run repeated V3–V7 (en 327 ms Metal, 1102 ms `--cpu`) |
+
+GitHub puts Windows runners on different host CPUs (EPYC 9V45 in V1, EPYC 7763 in V8), so Windows VM times vary about 2× from run to run: quote the CPU with any VM number.
 
 Reading: on Apple Silicon the Metal encoder is 23–47× faster than the CPU encoder on the same VM, so the CPU decoder becomes the bottleneck (238–763 ms). On Windows the CPU encoder is still 49–88% of each clip. Real Macs and real Windows PCs with GPUs are unmeasured.
 
@@ -243,4 +246,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L61–L68: rewrite P0 file pass, peak RAM, idle hub/overlay RAM, binary sizes, and UI screenshots. |
 | 2027-01-01 | L88–L91: clip length scaling, a voice-dependent encoder cost, first scripted release-to-text and release-to-paste. |
 | 2027-01-01 | V1–V7: first GitHub runner VM results, Windows (CPU) and macOS (Metal and `--cpu`). |
+| 2027-01-01 | V8: the same Windows bench on an EPYC 7763 runner, about 2× slower than V1's EPYC 9V45. |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |
