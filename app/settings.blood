@@ -12,20 +12,73 @@ pub struct SetupDoc {
     /// Talk keys: 0 Ctrl+Win / Control+Option, 1 Right Ctrl / fn, 2 Caps Lock / Right Command.
     pub preset: u64 = 0
     pub keep_history: bool = true
+    /// Days of history to keep when `keep_history` is on; 0 keeps everything.
+    pub history_days: u64 = 0
     /// The first-run walkthrough finished.
     pub onboarded: bool = false
 }
 
 pub fn setup_path(dir: str) -> str { std.path.join(dir, "mochi-setup.json") }
 
-pub fn load_setup(dir: str) -> SetupDoc needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The history choices shown in Settings and History.
+pub fn retention_names() -> Vec<str> { ["Off", "1 day", "7 days", "30 days", "Forever"] }
+
+/// Which of `retention_names` the setup is on. A hand-edited day count shows as the next longer one.
+pub fn retention_index(doc: SetupDoc) -> u64 {
+    if !doc.keep_history { return 0 }
+    if doc.history_days == 0 { return 4 }
+    if doc.history_days <= 1 { return 1 }
+    if doc.history_days <= 7 { return 2 }
+    3
+}
+
+pub fn set_retention(mut doc: SetupDoc, n: u64) {
+    doc.keep_history = n != 0
+    doc.history_days = if n == 1 { 1u64 } else if n == 2 { 7u64 } else if n == 3 { 30u64 } else { 0u64 }
+}
+
+pub fn load_setup(dir: str) -> SetupDoc needs { std.sys.Fs } {
     let path = setup_path(dir)
-    if !std.sys.Fs.exists(path)? { return SetupDoc {} }
+    let .Some(text) = read_doc(path) else { return SetupDoc {} }
+    std.json.decode<SetupDoc>(text) catch { std.json.Bad { .. } => { keep_unreadable(path); SetupDoc {} } }
+}
+
+// ---- reading data files safely --------------------------------------------------------------
+
+/// Text of a data file, or `.None` when it is missing or empty. A file that is not UTF-8 is kept first.
+pub fn read_doc(path: str) -> Option<str> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => return SetupDoc {}
-        std.Malformed { .. } => return SetupDoc {}
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => { keep_unreadable(path); return .None }
     }
-    std.json.decode<SetupDoc>(text) catch { std.json.Bad { .. } => SetupDoc {} }
+    if text.len() == 0 { .None } else { .Some(text) }
+}
+
+/// Copies a data file Mochi could not read to `NAME.unreadable` (or `-2` ... `-9` when taken), so the
+/// next save cannot destroy what was in it. The same bytes are kept once. Returns the copy, or "".
+pub fn keep_unreadable(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return "" }
+    for i in 1u64..10 {
+        let copy = if i == 1 { "$path.unreadable" } else { "$path.unreadable-$i" }
+        if std.sys.Fs.exists(copy) ?? true {
+            let old: Vec<u8> = std.sys.Fs.read(copy) ?? []
+            if old == bytes { return copy }
+        } else {
+            std.sys.Fs.write_atomic(copy, bytes.view_of()) catch { std.sys.IoError { .. } => return "" }
+            return copy
+        }
+    }
+    ""
+}
+
+/// Names of the copies `keep_unreadable` left in `dir`.
+pub fn unreadable_files(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if e.name.contains(".unreadable") { out.push(e.name.clone()) }
+    }
+    out
 }
 
 pub fn save_setup(dir: str, doc: SetupDoc) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -54,7 +107,7 @@ pub fn disk_langs(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoE
 }
 
 pub fn refresh_setup(dir: str) -> SetupDoc needs { std.sys.Fs } fails { std.sys.IoError } {
-    let doc = load_setup(dir)?
+    let doc = load_setup(dir)
     doc.langs = disk_langs(dir)?
     if doc.langs.len() > 0 && !doc.langs.contains(doc.default_lang) {
         doc.default_lang = doc.langs[0].clone()
@@ -76,4 +129,35 @@ pub fn note_added(mut doc: SetupDoc, code: str) {
 
 test "setup path sits in the models directory" {
     assert setup_path("models") == std.path.join("models", "mochi-setup.json")
+}
+
+test "an unreadable data file is kept before it can be overwritten" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.write_text("/m/mochi-setup.json", "{not json")?
+        let doc = load_setup("/m")
+        assert !doc.onboarded
+        assert std.sys.Fs.read_text("/m/mochi-setup.json.unreadable")? == "{not json"
+        let again = load_setup("/m")
+        assert !again.onboarded
+        assert !std.sys.Fs.exists("/m/mochi-setup.json.unreadable-2")?
+        assert unreadable_files("/m") == ["mochi-setup.json.unreadable"]
+        save_setup("/m", SetupDoc { onboarded: true })?
+        assert load_setup("/m").onboarded
+        assert std.sys.Fs.read_text("/m/mochi-setup.json.unreadable")? == "{not json"
+    }
+}
+
+test "history retention choices round trip" {
+    let d = SetupDoc {}
+    assert retention_index(d) == 4
+    for n in 0u64..5 {
+        set_retention(mut d, n)
+        assert retention_index(d) == n
+    }
+    set_retention(mut d, 0)
+    assert !d.keep_history
+    set_retention(mut d, 3)
+    assert d.keep_history && d.history_days == 30
+    assert retention_index(SetupDoc { history_days: 14 }) == 3
 }

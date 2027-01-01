@@ -83,7 +83,7 @@ Partial text may show in the Mochi overlay while speaking. The focused app recei
 | Local TinyASR | Installed packs, VAD, punctuation from the model, word timestamps kept internally |
 | Language setup | Add any TinyASR language the user navigates to; one code per utterance |
 | Rewrite on by default | Fillers, punctuation, capitalization, paragraph breaks via tinypar when text is long |
-| Backtrack | "actually", "scratch that", "never mind", restatements. Keep genuine uses of those words |
+| Backtrack | "actually", "scratch that", "never mind", restatements. Keep genuine uses of those words. Rules ship "scratch that" only: a rule cannot tell "actually" as a correction from "this is actually good", so the rest waits for the P1 model |
 | Lists | Sequence speech ("first / second", "one / two") becomes numbered or bulleted lists, separated from surrounding prose |
 | Spoken punctuation | "period", "comma", "new line", "new paragraph" win over automatic marks |
 | Literal mode and undo rewrite | Raw transcript always stored. One action restores it |

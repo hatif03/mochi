@@ -52,21 +52,57 @@ pub fn history_path(dir: str) -> str { std.path.join(dir, "mochi-history.json") 
 
 pub fn stats_path(dir: str) -> str { std.path.join(dir, "mochi-stats.json") }
 
+/// A history file Mochi cannot read is kept as `mochi-history.json.unreadable` before the next save.
 pub fn load_history(dir: str) -> HistoryDoc needs { std.sys.Fs } {
     let path = history_path(dir)
-    let text = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => return HistoryDoc {}
-        std.Malformed { .. } => return HistoryDoc {}
-    }
-    std.json.decode<HistoryDoc>(text) catch { std.json.Bad { .. } => HistoryDoc {} }
+    let .Some(text) = read_doc(path) else { return HistoryDoc {} }
+    std.json.decode<HistoryDoc>(text) catch { std.json.Bad { .. } => { keep_unreadable(path); HistoryDoc {} } }
 }
 
 pub fn load_stats(dir: str) -> StatsDoc needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(stats_path(dir)) catch {
-        std.sys.IoError { .. } => return StatsDoc {}
-        std.Malformed { .. } => return StatsDoc {}
+    let path = stats_path(dir)
+    let .Some(text) = read_doc(path) else { return StatsDoc {} }
+    std.json.decode<StatsDoc>(text) catch { std.json.Bad { .. } => { keep_unreadable(path); StatsDoc {} } }
+}
+
+/// Writes the history file. Returns the path it could not write, or "".
+pub fn save_history(dir: str, hist: HistoryDoc) -> str needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic(history_path(dir), std.bytes.of_str(std.json.encode(hist)).view_of()) catch { std.sys.IoError { path: p, .. } => return p }
+    ""
+}
+
+/// Drops entries older than `days` days; 0 keeps everything. Entries are newest first, so the last
+/// one says whether there is anything to drop. Returns true when it dropped some.
+pub fn prune_history(mut hist: HistoryDoc, now_ms: i64, days: u64) -> bool {
+    if days == 0 || hist.items.len() == 0 { return false }
+    let since = now_ms - days.to_i64() * 24 * 3600 * 1000
+    if hist.items[hist.items.len() - 1].ts >= since { return false }
+    let keep: Vec<HistoryItem> = []
+    for it in hist.items {
+        if it.ts >= since { keep.push(it.clone()) }
     }
-    std.json.decode<StatsDoc>(text) catch { std.json.Bad { .. } => StatsDoc {} }
+    hist.items = move keep
+    true
+}
+
+/// Deletes entry `ix` and saves. Returns the path it could not write, or "".
+pub fn remove_history_item(dir: str, mut hist: HistoryDoc, ix: u64) -> str needs { std.sys.Fs } {
+    if ix >= hist.items.len() { return "" }
+    let keep: Vec<HistoryItem> = []
+    for i in 0u64..hist.items.len() {
+        if i != ix { keep.push(hist.items[i].clone()) }
+    }
+    hist.items = move keep
+    save_history(dir, hist)
+}
+
+/// Search: every word of `query` appears in the text or the app name, ignoring case.
+pub fn history_matches(it: HistoryItem, query: str) -> bool {
+    let hay = std.text.lower("${it.text} ${it.app}")
+    for w in std.text.lower(query).split(" ") {
+        if w.len() > 0 && !hay.contains(w) { return false }
+    }
+    true
 }
 
 /// Time typing these words would take at 52 WPM, minus the time spent speaking and waiting.
@@ -89,7 +125,8 @@ pub fn count_words(text: str) -> u64 {
 
 /// Record one dictation: newest first in the history file, added to the running totals.
 /// Returns the path it could not write, or "".
-pub fn record_dictation(dir: str, mut hist: HistoryDoc, mut stats: StatsDoc, item: HistoryItem, keep: bool) -> str needs { std.sys.Fs } {
+/// With `keep` off only the totals change. `days` is the history to keep (0: everything).
+pub fn record_dictation(dir: str, mut hist: HistoryDoc, mut stats: StatsDoc, item: HistoryItem, keep: bool, days: u64) -> str needs { std.sys.Fs } {
     stats.sessions += 1
     stats.words += item.words
     stats.audio_ms += item.audio_ms
@@ -103,14 +140,13 @@ pub fn record_dictation(dir: str, mut hist: HistoryDoc, mut stats: StatsDoc, ite
         items.push(hist.items[i].clone())
     }
     hist.items = move items
-    std.sys.Fs.write_atomic(history_path(dir), std.bytes.of_str(std.json.encode(hist)).view_of()) catch { std.sys.IoError { path: p, .. } => return p }
-    ""
+    let _ = prune_history(mut hist, item.ts, days)
+    save_history(dir, hist)
 }
 
 pub fn clear_history(dir: str, mut hist: HistoryDoc) -> str needs { std.sys.Fs } {
     hist.items.clear()
-    std.sys.Fs.write_atomic(history_path(dir), std.bytes.of_str(std.json.encode(hist)).view_of()) catch { std.sys.IoError { path: p, .. } => return p }
-    ""
+    save_history(dir, hist)
 }
 
 /// Words in entries from the last seven days.
@@ -188,4 +224,60 @@ test "human numbers" {
     assert with_commas(999) == "999"
     assert human_duration(40000) == "40 s"
     assert human_duration(125 * 60000) == "2 h 5 min"
+}
+
+test "history keeps only the chosen days" {
+    let day: i64 = 24 * 3600 * 1000
+    let h = HistoryDoc {}
+    h.items.push(HistoryItem { ts: 10 * day, text: "today" })
+    h.items.push(HistoryItem { ts: 8 * day, text: "two days ago" })
+    h.items.push(HistoryItem { ts: 1 * day, text: "last week" })
+    assert !prune_history(mut h, 10 * day, 0)
+    assert h.items.len() == 3
+    assert prune_history(mut h, 10 * day, 7)
+    assert h.items.len() == 2
+    assert !prune_history(mut h, 10 * day, 7)
+    assert prune_history(mut h, 10 * day, 1)
+    assert h.items.len() == 1
+    assert h.items[0].text == "today"
+}
+
+test "delete one history entry" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        let h = HistoryDoc {}
+        h.items.push(HistoryItem { ts: 3, text: "keep me" })
+        h.items.push(HistoryItem { ts: 2, text: "my password is hunter2" })
+        h.items.push(HistoryItem { ts: 1, text: "keep me too" })
+        assert remove_history_item("/m", mut h, 1) == ""
+        assert h.items.len() == 2
+        let back = load_history("/m")
+        assert back.items.len() == 2
+        assert back.items[0].text == "keep me"
+        assert back.items[1].text == "keep me too"
+        assert remove_history_item("/m", mut h, 9) == ""
+        assert h.items.len() == 2
+    }
+}
+
+test "history search matches every word in text or app" {
+    let it = HistoryItem { app: "outlook", text: "Send the Q3 report to Dana" }
+    assert history_matches(it, "")
+    assert history_matches(it, "report dana")
+    assert history_matches(it, "OUTLOOK q3")
+    assert !history_matches(it, "report slack")
+}
+
+test "a corrupt history file is kept, not overwritten" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        std.sys.write_text("/m/mochi-history.json", "[truncated")?
+        let h = load_history("/m")
+        assert h.items.len() == 0
+        let st = load_stats("/m")
+        assert st.sessions == 0
+        assert record_dictation("/m", mut h, mut st, HistoryItem { ts: 5, text: "new", words: 1 }, true, 0) == ""
+        assert std.sys.Fs.read_text("/m/mochi-history.json.unreadable")? == "[truncated"
+        assert load_history("/m").items.len() == 1
+    }
 }

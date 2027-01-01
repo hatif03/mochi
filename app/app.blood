@@ -28,9 +28,13 @@ pub enum Msg {
     AddLang { code: str }
     Preset { n: u64 }
     ToggleLiteral
-    ToggleHistory
+    Retention { n: u64 }
     ToggleAutostart
     ClearHistory
+    RemoveItem { ix: u64 }
+    HistQuery { q: str }
+    OpenFolder
+    OpenMicSettings
     Copy { ix: u64 }
     Word { q: str }
     Src { q: str }
@@ -121,6 +125,14 @@ pub struct AppState {
     pub packs: Vec<str> = []
     pub helpers: bool = false
     pub now_ms: i64 = 0
+    pub hist_query: str = ""
+    /// Copies of data files Mochi could not read (see `keep_unreadable`).
+    pub unreadable: Vec<str> = []
+    /// Why the microphone did not start, and whether the OS refused it; "" once it works.
+    pub mic_error: str = ""
+    pub mic_denied: bool = false
+    /// Dictations in a row that came back empty: after two, Home suggests checking the input.
+    pub silent_runs: u64 = 0
 }
 
 // ---- platform words ----------------------------------------------------------------------
@@ -211,7 +223,7 @@ pub fn models_disk_bytes(dir: str) -> u64 needs { std.sys.Fs } {
 
 pub fn app_from_disk(dir: str) -> AppState needs { HostIo, std.sys.Fs, std.sys.Env } {
     let doc = refresh_setup(dir) ?? SetupDoc {}
-    let dict = load_dict(dir) ?? DictDoc {}
+    let dict = load_dict(dir)
     let helpers = helpers_ready(dir) ?? false
     let ready = doc.langs.len() > 0 && helpers
     let onboarding = !(doc.onboarded && ready)
@@ -230,6 +242,9 @@ pub fn app_from_disk(dir: str) -> AppState needs { HostIo, std.sys.Fs, std.sys.E
     s.dict = dict
     s.setup = doc
     if onboarding { s.autostart = true }
+    // A crash can leave a recording behind; nothing should outlive the engine reading it.
+    remove_clips(dir)
+    s.unreadable = unreadable_files(dir)
     s
 }
 
@@ -270,10 +285,14 @@ priv fn start_listening(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs
     mic_start() catch {
         HostError { message: m } => {
             failed = true
+            s.mic_error = m.clone()
+            s.mic_denied = mic_denied()
             flash(mut s, BarPhase.Error, m)
         }
     }
     if failed { hook_reset(); return }
+    s.mic_error = ""
+    s.mic_denied = false
     s.holding = true
     s.hands_free = false
     s.samples.clear()
@@ -337,15 +356,20 @@ priv fn cancel_listening(mut s: AppState, say: bool) needs { HostIo } {
     if say { flash(mut s, BarPhase.Error, "Cancelled") } else { s.bar = BarPhase.Hidden }
 }
 
-/// Once no clip is waiting for the engine, delete the recordings, so audio never piles up on disk.
-priv fn clear_clips(s: AppState) needs { std.sys.Fs } {
-    if s.eng.queue.contains("T") { return }
+/// Deletes the recordings: each exists only until the engine has read it.
+priv fn remove_clips(dir: str) needs { std.sys.Fs } {
     for i in 0u64..4 {
-        let p = std.path.join(s.models, "dictate-$i.wav")
+        let p = std.path.join(dir, "dictate-$i.wav")
         if std.sys.Fs.exists(p) ?? false {
             std.sys.Fs.remove(p) catch { std.sys.IoError { .. } => () }
         }
     }
+}
+
+/// Once no clip is waiting for the engine, delete the recordings, so audio never piles up on disk.
+priv fn clear_clips(s: AppState) needs { std.sys.Fs } {
+    if s.eng.queue.contains("T") { return }
+    remove_clips(s.models)
 }
 
 priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
@@ -361,9 +385,11 @@ priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std
         std.sys.IoError { .. } => RewriteOut { raw: raw.clone(), text: raw.clone() }
     }
     if done.text.len() == 0 {
+        s.silent_runs += 1
         flash(mut s, BarPhase.Error, "Heard no speech")
         return
     }
+    s.silent_runs = 0
     if s.onboarding {
         s.try_text = done.text.clone()
         s.try_raw = done.raw.clone()
@@ -403,7 +429,7 @@ priv fn on_reply(mut s: AppState, r: ServeReply) needs { HostIo, std.sys.Fs, std
     }
     s.last = done.text.clone()
     s.last_item = item.clone()
-    let bad = record_dictation(s.models, mut s.hist, mut s.stats, item, s.setup.keep_history)
+    let bad = record_dictation(s.models, mut s.hist, mut s.stats, item, s.setup.keep_history, s.setup.history_days)
     if bad.len() > 0 { s.status = "Cannot write $bad" }
 }
 
@@ -568,6 +594,7 @@ priv fn dl_finish(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.
     doc.resident = resolve_pack(doc.default_lang) ?? doc.resident.clone()
     doc.preset = s.setup.preset
     doc.keep_history = s.setup.keep_history
+    doc.history_days = s.setup.history_days
     doc.literal = s.setup.literal
     doc.onboarded = s.setup.onboarded
     s.setup = doc
@@ -582,6 +609,7 @@ priv fn dl_finish(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.
 // ---- navigation --------------------------------------------------------------------------
 
 priv fn go(mut s: AppState, mut k: Kids, page: Page) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    s.status = ""
     if s.mic_on && page != Page.Mic {
         mic_stop()
         s.mic_on = false
@@ -590,12 +618,12 @@ priv fn go(mut s: AppState, mut k: Kids, page: Page) needs { HostIo, std.sys.Fs,
         s.mic_heard = false
         s.levels.clear()
         let ok = true
-        mic_start() catch { HostError { message: m } => { ok = false; s.status = m } }
+        mic_start() catch { HostError { message: m } => { ok = false; s.mic_error = m.clone(); s.mic_denied = mic_denied() } }
         s.mic_on = ok
+        if ok { s.mic_error = ""; s.mic_denied = false }
         s.mic_label = mic_name()
     }
     if page == Page.Try { ensure_engine(mut s, mut k) }
-    s.status = ""
     s.page = page
 }
 
@@ -613,7 +641,13 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
     match move msg {
         Msg.Tick => {
             s.ticks += 1
-            if s.ticks % 50 == 1 { s.now_ms = std.time.wall_ns() / 1000000 }
+            if s.ticks % 50 == 1 {
+                s.now_ms = std.time.wall_ns() / 1000000
+                if s.setup.keep_history && prune_history(mut s.hist, s.now_ms, s.setup.history_days) {
+                    let bad = save_history(s.models, s.hist)
+                    if bad.len() > 0 { s.status = "Cannot write $bad" }
+                }
+            }
             loop {
                 let ev = hook_poll()
                 if ev == 0 || ev == 4 { break }
@@ -637,6 +671,7 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
             if (s.bar == BarPhase.Done || s.bar == BarPhase.Error) && std.perf.now_ns() > s.bar_until_ns {
                 s.bar = BarPhase.Hidden
             }
+            if s.ticks % 250 == 0 && s.unreadable.len() > 0 { s.unreadable = unreadable_files(s.models) }
             if s.ticks % 25 == 0 {
                 let show = std.path.join(s.models, "mochi-show")
                 if std.sys.Fs.exists(show) ?? false {
@@ -705,9 +740,13 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
             s.setup.literal = !s.setup.literal
             save(mut s)
         }
-        Msg.ToggleHistory => {
-            s.setup.keep_history = !s.setup.keep_history
+        Msg.Retention { n } => {
+            set_retention(mut s.setup, n)
             save(mut s)
+            if s.setup.keep_history && prune_history(mut s.hist, s.now_ms, s.setup.history_days) {
+                let bad = save_history(s.models, s.hist)
+                if bad.len() > 0 { s.status = "Cannot write $bad" }
+            }
         }
         Msg.ToggleAutostart => {
             s.autostart = !s.autostart
@@ -718,7 +757,19 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
         }
         Msg.ClearHistory => {
             let bad = clear_history(s.models, mut s.hist)
-            s.status = if bad.len() > 0 { "Cannot write $bad" } else { "History cleared." }
+            s.hist_query = ""
+            s.status = if bad.len() > 0 { "Cannot write $bad" } else { "History deleted from this computer." }
+        }
+        Msg.RemoveItem { ix } => {
+            let bad = remove_history_item(s.models, mut s.hist, ix)
+            s.status = if bad.len() > 0 { "Cannot write $bad" } else { "Deleted." }
+        }
+        Msg.HistQuery { q } => { s.hist_query = q }
+        Msg.OpenFolder => {
+            open_folder(s.models) catch { HostError { message: m } => { s.status = m } }
+        }
+        Msg.OpenMicSettings => {
+            open_mic_settings(s.mic_denied) catch { HostError { message: m } => { s.status = m } }
         }
         Msg.Copy { ix } => {
             if ix < s.hist.items.len() {
@@ -762,6 +813,127 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
         Msg.Quit => { s.quit = true }
     }
     let _ = cmds
+}
+
+// ---- drawing: privacy and help ------------------------------------------------------------
+
+priv fn retention_row(s: AppState, mut v: ui.View<Msg>) {
+    let small = v.style(small_btn_style())
+    let on = v.style(btn_style())
+    let names = retention_names()
+    let cur = retention_index(s.setup)
+    v.row("ret", ui.Box.row(8.0).with_align(ui.Align.Center)) { mut v =>
+        for i in 0u64..names.len() {
+            v.button_styled("r$i", names[i], if cur == i { on } else { small }, Msg.Retention { n: i })
+        }
+    }
+}
+
+/// One sentence on what the history setting does to the entries on disk.
+pub fn history_note(s: AppState) -> str {
+    let n = s.hist.items.len()
+    if !s.setup.keep_history {
+        if n == 0 { return "New dictations are not saved. Totals on Home still count them." }
+        return "New dictations are not saved. The ${with_commas(n)} already here stay until you delete them."
+    }
+    if s.setup.history_days == 0 { return "Saved only on this computer, the newest ${with_commas(HISTORY_KEEP)} at most." }
+    let span = if s.setup.history_days == 1 { "a day" } else { "${s.setup.history_days} days" }
+    "Saved only on this computer, then deleted after $span."
+}
+
+/// What Mochi keeps on this computer, where, and what never leaves it.
+pub fn privacy_lines(s: AppState) -> Vec<str> {
+    let out: Vec<str> = []
+    out.push("Everything stays in ${s.models}.")
+    let n = s.hist.items.len()
+    out.push(if n == 0 { "History: nothing saved." } else { "History: ${with_commas(n)} dictations, with the app, language and timings." })
+    out.push("Dictionary: ${s.dict.words.len()} words and ${s.dict.replacements.len()} replacements.")
+    out.push("Recordings: deleted as soon as they are turned into text.")
+    out.push(if s.windows { "Clipboard: a dictation is there only for the paste, and stays out of clipboard history and cloud sync." } else { "Clipboard: a dictation is there only for the paste, marked so clipboard managers skip it." })
+    out.push("Network: only to download language packs from Hugging Face. No account, no telemetry.")
+    if s.unreadable.len() > 0 { out.push("Kept because Mochi could not read them: ${std.text.join(s.unreadable, ", ")}.") }
+    out
+}
+
+/// When the microphone would not start: what happened, and the Settings page that fixes it.
+priv fn mic_help(s: AppState, mut v: ui.View<Msg>) {
+    if s.mic_error.len() == 0 { return }
+    let tint = v.style(tint_card_style())
+    let head = v.style(heading_style())
+    let body = v.style(body_style())
+    let btn = v.style(btn_style())
+    let fix = if s.mic_denied {
+        if s.windows { "Turn on Microphone access and Let desktop apps access your microphone, then try again." } else { "Turn Mochi on under Microphone, then try again. macOS may ask you to reopen Mochi." }
+    } else {
+        if s.windows { "Check that a microphone is connected and chosen as the input device." } else { "Check that a microphone is connected and chosen under Input." }
+    }
+    v.col("mic-help", ui.Box.col(8.0).with_style(tint).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Mochi can't use your microphone", head)
+        v.text_box("m", "${s.mic_error}. $fix", ui.Sizing.Fill, ui.Sizing.Hug, body)
+        v.button_styled("open", if s.mic_denied { "Open privacy settings" } else { "Open sound settings" }, btn, Msg.OpenMicSettings)
+    }
+}
+
+/// Two empty dictations in a row usually mean the wrong input device.
+priv fn silence_help(s: AppState, mut v: ui.View<Msg>) {
+    if s.silent_runs < 2 || s.mic_error.len() > 0 { return }
+    let tint = v.style(tint_card_style())
+    let head = v.style(heading_style())
+    let body = v.style(body_style())
+    let btn = v.style(btn_style())
+    v.col("quiet", ui.Box.col(8.0).with_style(tint).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Mochi heard only silence", head)
+        v.text_box("m", "The last ${s.silent_runs} recordings had no speech in them. If you were talking, a different microphone may be the input device.", ui.Sizing.Fill, ui.Sizing.Hug, body)
+        v.button_styled("open", "Open sound settings", btn, Msg.OpenMicSettings)
+    }
+}
+
+/// Data files Mochi could not read were copied aside before it started fresh.
+priv fn kept_help(s: AppState, mut v: ui.View<Msg>) {
+    if s.unreadable.len() == 0 { return }
+    let tint = v.style(tint_card_style())
+    let head = v.style(heading_style())
+    let body = v.style(body_style())
+    let btn = v.style(btn_style())
+    v.col("kept", ui.Box.col(8.0).with_style(tint).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Mochi could not read some of its files", head)
+        v.text_box("m", "It kept a copy of each (${std.text.join(s.unreadable, ", ")}) so nothing is lost, and started those settings fresh. Delete the copies when you no longer need them.", ui.Sizing.Fill, ui.Sizing.Hug, body)
+        v.button_styled("open", if s.windows { "Show in Explorer" } else { "Show in Finder" }, btn, Msg.OpenFolder)
+    }
+}
+
+/// What the cleanup understands, in the words to say.
+pub fn say_rows() -> Vec<(str, str)> {
+    [
+        ("\"comma\", \"period\", \"question mark\"", "Punctuation, right where you say it"),
+        ("\"new line\", \"new paragraph\"", "Line breaks"),
+        ("\"first ... second ... third ...\"", "A numbered list"),
+        ("\"scratch that\"", "Takes back what you said before it"),
+        ("\"um\", \"uh\"", "Left out"),
+    ]
+}
+
+priv fn draw_say(s: AppState, mut v: ui.View<Msg>) {
+    let card = v.style(card_style())
+    let head = v.style(heading_style())
+    let keys = v.style(body_style())
+    let mute = v.style(mute_style())
+    let faint = v.style(faint_style())
+    v.col("say", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Things you can say", head)
+        if s.setup.literal {
+            v.text_box("lit", "Cleanup is off, so Mochi pastes exactly what it hears. Turn it back on in Settings, under Writing.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+        } else {
+            let rows = say_rows()
+            for i in 0u64..rows.len() {
+                v.row_at("r", i, ui.Box.row(12.0).with_align(ui.Align.Center)) { mut v =>
+                    v.text_box("k", rows[i].0, ui.Sizing.Fixed { pt: 300.0 }, ui.Sizing.Hug, keys)
+                    v.text_box("d", rows[i].1, ui.Sizing.Fill, ui.Sizing.Hug, mute)
+                }
+            }
+            v.text_box("dict", "A name that keeps coming out wrong? Add it once on the Dictionary page.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        }
+    }
 }
 
 // ---- drawing: shared pieces --------------------------------------------------------------
@@ -1000,6 +1172,7 @@ priv fn draw_mic(s: AppState, mut v: ui.View<Msg>) {
         v.text("name", if s.mic_label.len() > 0 { "Microphone: ${s.mic_label}" } else { "Default microphone" }, mute)
     }
     if s.status.len() > 0 { v.text_box("st", s.status, ui.Sizing.Fill, ui.Sizing.Hug, mute) }
+    mic_help(s, mut v)
     nav_row(mut v, .Some(Page.Languages), if s.mic_heard { "Sounds good" } else { "Skip for now" }, Msg.Go { page: Page.Keys })
 }
 
@@ -1054,6 +1227,7 @@ priv fn draw_try(s: AppState, mut v: ui.View<Msg>) {
             v.text("ph", "Your words will appear here.", faint)
         }
     }
+    mic_help(s, mut v)
     if s.eng.error.len() > 0 { v.text_box("err", s.eng.error, ui.Sizing.Fill, ui.Sizing.Hug, mute) }
     else if !s.eng.ready { v.text("load", "Loading the ${lang_name(s.setup.default_lang)} model...", faint) }
     nav_row(mut v, .Some(Page.Keys), if s.try_text.len() > 0 { "Continue" } else { "Skip" }, Msg.Go { page: Page.Done })
@@ -1130,7 +1304,7 @@ priv fn draw_sidebar(s: AppState, mut v: ui.View<Msg>) {
         nav_button(s, mut v, "set", "Settings", Page.Settings)
         v.spacer("push", ui.Sizing.Fill, ui.Sizing.Fill)
         v.row("state", ui.Box.row(0.0).with_style(chip)) { mut v =>
-            let st = if s.holding { "Listening" } else if s.bar == BarPhase.Working { "Working" } else if s.eng.ready { "Ready · ${s.setup.default_lang}" } else if s.eng.error.len() > 0 { "Engine stopped" } else { "Loading ${s.setup.default_lang}" }
+            let st = if s.holding { "Listening" } else if s.bar == BarPhase.Working { "Working" } else if s.mic_error.len() > 0 { if s.mic_denied { "Microphone blocked" } else { "No microphone" } } else if s.eng.ready { "Ready · ${s.setup.default_lang}" } else if s.eng.error.len() > 0 { "Engine stopped" } else { "Loading ${s.setup.default_lang}" }
             v.text("t", st, chip_t)
         }
         v.text_box("hint", "Hold ${talk_label(s.windows, s.setup.preset)} in any app.", ui.Sizing.Fill, ui.Sizing.Hug, faint)
@@ -1151,6 +1325,9 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
     let week = words_this_week(s.hist, s.now_ms)
     v.text("t", "Hold ${talk_label(s.windows, s.setup.preset)} and talk.", title)
     v.text_box("l", "Mochi types into whatever app has your cursor. Let go to paste. Esc cancels.", ui.Sizing.Fill, ui.Sizing.Hug, lead)
+    mic_help(s, mut v)
+    silence_help(s, mut v)
+    kept_help(s, mut v)
     v.row("stats", ui.Box.row(12.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         stat_card(mut v, "words", "Words dictated", with_commas(s.stats.words), "${with_commas(week)} in the last 7 days", false)
         stat_card(mut v, "saved", "Time saved", human_duration(s.stats.saved_ms), "vs typing at $TYPING_WPM WPM", true)
@@ -1183,6 +1360,7 @@ priv fn draw_home(s: AppState, mut v: ui.View<Msg>) {
             }
         }
     }
+    draw_say(s, mut v)
 }
 
 priv fn draw_history(s: AppState, mut v: ui.View<Msg>) {
@@ -1192,25 +1370,39 @@ priv fn draw_history(s: AppState, mut v: ui.View<Msg>) {
     let body = v.style(body_style())
     let card = v.style(card_style())
     let small = v.style(small_btn_style())
+    let field = v.style(field_style())
     v.row("top", ui.Box.row(12.0).with_align(ui.Align.Center).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("t", "History", title)
         v.spacer("s", ui.Sizing.Fill, ui.Sizing.Hug)
-        v.button_styled("clear", "Clear history", small, Msg.ClearHistory)
+        if s.hist.items.len() > 0 { v.button_styled("clear", "Delete all", small, Msg.ClearHistory) }
     }
-    ui.kit.switch(mut v, "keep", "Keep a history of what I dictate (stored only on this computer)", s.setup.keep_history, Msg.ToggleHistory, ui.tokens.Theme.Light)
+    v.row("keep", ui.Box.row(10.0).with_align(ui.Align.Center)) { mut v =>
+        v.text("l", "Keep history", mute)
+        retention_row(s, mut v)
+    }
+    v.text_box("note", history_note(s), ui.Sizing.Fill, ui.Sizing.Hug, faint)
     if s.status.len() > 0 { v.text("st", s.status, mute) }
-    if s.hist.items.len() == 0 { v.text("none", "Nothing here yet.", faint) }
-    let n = std.num.min(200u64, s.hist.items.len())
-    for i in 0u64..n {
+    if s.hist.items.len() == 0 {
+        v.text("none", "Nothing here yet.", faint)
+    } else {
+        v.field("q", "Search your dictations", s.hist_query, ui.FieldSpec { style: field }, |move q| -> Msg { Msg.HistQuery { q } })
+    }
+    let shown: u64 = 0
+    for i in 0u64..s.hist.items.len() {
+        if shown >= 200 { break }
         let it = s.hist.items[i].clone()
+        if !history_matches(it, s.hist_query) { continue }
+        shown += 1
         v.row_at("it", i, ui.Box.row(12.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug).with_align(ui.Align.Center)) { mut v =>
             v.col("c", ui.Box.col(4.0).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
                 v.text_box("x", it.text, ui.Sizing.Fill, ui.Sizing.Hug, body)
                 v.text("m", "${if it.app.len() > 0 { it.app.clone() } else { "app" }} · ${it.lang} · ${human_secs(it.audio_ms)} audio · engine ${it.engine_ms} ms · paste ${it.e2e_ms} ms", faint)
             }
             v.button_styled("copy", "Copy", small, Msg.Copy { ix: i })
+            v.button_styled("del", "Delete", small, Msg.RemoveItem { ix: i })
         }
     }
+    if s.hist.items.len() > 0 && shown == 0 { v.text("nomatch", "No dictation matches that search.", faint) }
 }
 
 priv fn draw_dictionary(s: AppState, mut v: ui.View<Msg>) {
@@ -1328,8 +1520,21 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
     v.col("write", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Writing", head)
         ui.kit.switch(mut v, "lit", "Paste exactly what I said (skip cleanup)", s.setup.literal, Msg.ToggleLiteral, ui.tokens.Theme.Light)
-        ui.kit.switch(mut v, "keep", "Keep a history on this computer", s.setup.keep_history, Msg.ToggleHistory, ui.tokens.Theme.Light)
         ui.kit.switch(mut v, "auto", if s.windows { "Start Mochi when I sign in" } else { "Start Mochi when I log in" }, s.autostart, Msg.ToggleAutostart, ui.tokens.Theme.Light)
+    }
+    v.col("privacy", ui.Box.col(10.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
+        v.text("h", "Privacy and data", head)
+        v.row("keep", ui.Box.row(10.0).with_align(ui.Align.Center)) { mut v =>
+            v.text("l", "Keep history", body)
+            retention_row(s, mut v)
+        }
+        v.text_box("hn", history_note(s), ui.Sizing.Fill, ui.Sizing.Hug, faint)
+        let lines = privacy_lines(s)
+        for i in 0u64..lines.len() { v.text_box("p$i", lines[i], ui.Sizing.Fill, ui.Sizing.Hug, mute) }
+        v.row("acts", ui.Box.row(8.0)) { mut v =>
+            v.button_styled("open", if s.windows { "Show in Explorer" } else { "Show in Finder" }, small, Msg.OpenFolder)
+            if s.hist.items.len() > 0 { v.button_styled("del", "Delete history", small, Msg.ClearHistory) }
+        }
     }
     v.col("perf", ui.Box.col(6.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "Performance on this computer", head)
