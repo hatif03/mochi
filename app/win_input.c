@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <mmsystem.h>
 #include <wtsapi32.h>
+#include <wincrypt.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -697,4 +698,65 @@ int32_t ms_paste(void) {
     }
     Sleep(50);
     return 0;
+}
+
+// The AI formatting key, sealed with DPAPI for this Windows account and kept in the file at
+// `path` (written to `path.tmp`, then swapped in). A copied file opens on no other account or PC.
+static const char tb_key_salt[] = "Mochi AI key";
+
+int32_t ms_secret_put(const uint8_t *path, size_t pn, const uint8_t *src, size_t n) {
+    wchar_t *w = NULL, *tmp = NULL;
+    size_t wn = 0;
+    if (tb_utf8_to_wide(path, pn, &w, &wn) != 0) return -1;
+    DATA_BLOB in = { (DWORD)n, (BYTE *)src }, salt = { sizeof(tb_key_salt) - 1, (BYTE *)tb_key_salt }, out = { 0, NULL };
+    int ok = CryptProtectData(&in, L"Mochi AI key", &salt, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out);
+    if (ok) {
+        tmp = (wchar_t *)malloc((wn + 5) * sizeof(wchar_t));
+        ok = tmp != NULL;
+    }
+    if (ok) {
+        memcpy(tmp, w, wn * sizeof(wchar_t));
+        memcpy(tmp + wn, L".tmp", 5 * sizeof(wchar_t));
+        HANDLE h = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        DWORD put = 0;
+        ok = h != INVALID_HANDLE_VALUE && WriteFile(h, out.pbData, out.cbData, &put, NULL) && put == out.cbData;
+        if (h != INVALID_HANDLE_VALUE) ok = CloseHandle(h) && ok;
+        ok = ok && MoveFileExW(tmp, w, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        if (!ok) DeleteFileW(tmp);
+    }
+    if (out.pbData) LocalFree(out.pbData);
+    free(tmp);
+    free(w);
+    return ok ? 0 : -1;
+}
+
+// The key in `path`, unsealed into `dst`; UINT64_MAX when there is none or it will not open here.
+uint64_t ms_secret_get(const uint8_t *path, size_t pn, uint8_t *dst, size_t len) {
+    wchar_t *w = NULL;
+    size_t wn = 0;
+    if (tb_utf8_to_wide(path, pn, &w, &wn) != 0) return UINT64_MAX;
+    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return UINT64_MAX;
+    BYTE sealed[8192];
+    DWORD got = 0;
+    int ok = ReadFile(h, sealed, sizeof(sealed), &got, NULL) && got > 0 && got < sizeof(sealed);
+    CloseHandle(h);
+    if (!ok) return UINT64_MAX;
+    DATA_BLOB in = { got, sealed }, salt = { sizeof(tb_key_salt) - 1, (BYTE *)tb_key_salt }, out = { 0, NULL };
+    if (!CryptUnprotectData(&in, NULL, &salt, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out)) return UINT64_MAX;
+    uint64_t n = out.cbData <= len ? out.cbData : UINT64_MAX;
+    if (n != UINT64_MAX) memcpy(dst, out.pbData, out.cbData);
+    SecureZeroMemory(out.pbData, out.cbData);
+    LocalFree(out.pbData);
+    return n;
+}
+
+int32_t ms_secret_del(const uint8_t *path, size_t pn) {
+    wchar_t *w = NULL;
+    size_t wn = 0;
+    if (tb_utf8_to_wide(path, pn, &w, &wn) != 0) return -1;
+    int ok = DeleteFileW(w) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    free(w);
+    return ok ? 0 : -1;
 }

@@ -23,6 +23,16 @@ pub struct SetupDoc {
     pub show_bar: bool = true
     /// A soft tone when listening starts and stops.
     pub sounds: bool = true
+    /// Format each dictation with the user's own AI model (see polish.blood). Off: local rules only.
+    pub ai_on: bool = false
+    /// A `providers()` id.
+    pub ai_provider: str = "openai"
+    /// The server for Custom and Ollama; the other providers have their own.
+    pub ai_url: str = ""
+    /// "" uses the provider's suggested model.
+    pub ai_model: str = ""
+    /// The last characters of the saved key, so Settings can show which key it is; "" when none is saved.
+    pub ai_key_hint: str = ""
 }
 
 /// Wispr Flow's default talk key: Caps Lock on Windows, fn on a Mac.

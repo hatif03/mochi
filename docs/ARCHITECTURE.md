@@ -22,7 +22,9 @@ Two native Blood processes (see [ROADMAP.md](ROADMAP.md) for the diagram and the
 - `Mochi` (`app/`): the main window (onboarding, then Home / History / Dictionary / Languages / Settings), the floating bar with `assets/avatar/mochi.json`, the talk-key hook, mic capture, rewrite, paste, and the local store (JSON files in the models folder).
 - `mochi-engine serve` (`engine/`): one resident child per language pack, loaded once, answering one JSON line per request line. While the key is held the app sends `A OFFSET chunk.wav` every half second; the engine runs VAD on the new audio and transcribes each stretch of speech that has ended (`Engine.stream_push` in `engine/pieces.blood`). On release `F clip.wav` carries the whole recording: if it starts with the streamed samples the engine transcribes only the rest (`stream_finish`), otherwise it makes one pass. `T clip.wav` is one pass, `C` drops a dictation, `L CODE` switches language. Replies carry the text on one line and, with `--para tinypar.tpar`, the same text with tinypar's breaks (`para`). The pipe costs about 2 ms (METRICS L74); `tools/serve_stream.py` checks that streamed and one-pass text match.
 
-A separate engine process keeps the UI responsive during a 0.3–2 s transcription and an engine crash costs only a restart on the next dictation (`ensure_engine`). A sidecar rewrite model, if added later, is optional and local. Core dictation does not depend on it.
+A separate engine process keeps the UI responsive during a 0.3–2 s transcription and an engine crash costs only a restart on the next dictation (`ensure_engine`).
+
+AI formatting, off by default, is a third, short-lived process: `mochi polish` (`app/polish.blood`). The app writes one JSON line, `{"text": ...}`, to the child's stdin and reads one back (`ok`, `text`, `error`, `ms`, `model`); the app itself still has no `http.Client` in its effect rows. The child reads the key (DPAPI on Windows, Keychain on macOS, as `std.Redacted`), builds the provider's request (OpenAI-style `/chat/completions`, or Anthropic `/messages`), and hands it to the system `curl` as a config on stdin (`curl -q -K -`), so the key never appears in a process's arguments. It uses curl rather than Blood's `http` because `tls.awslc` speaks only TLS 1.3, and some servers people point this at (IFM, many self-hosted ones) speak only TLS 1.2. A reply is used only if its word count is within 0.3×–1.6× of the dictation (`polish_sane`); otherwise, on an error, or after 15 s, the app pastes its own text. Core dictation does not depend on it.
 
 ## Blood packages to use
 
@@ -100,7 +102,7 @@ In `app/rewrite.blood`, over words with line and paragraph breaks kept as tokens
 
 Two taped property tests fuzz the rules with trigger words (`blood test -k "the rules" --fuzz 60s`): they never invent a word and never leave stray spaces.
 
-Optional P1 model rewrite sits after rules, with a 2 s budget. Failure pastes the last good text.
+AI formatting (above) sits after the rules, with a 15 s budget, because a network model takes 1–4 s. Failure pastes the rules' text.
 
 ## Insert and hotkeys
 
@@ -127,6 +129,7 @@ Small always-on-top Blood window: Mochi avatar, level meter, partial text, langu
 - History on disk, user-deletable
 - Context Awareness off by default if added
 - Model downloads are explicit
+- AI formatting is off by default, sends text only (never audio) to the server the user picked, and keeps the key sealed by the OS
 
 ## Testing
 
