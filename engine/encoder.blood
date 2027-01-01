@@ -369,10 +369,10 @@ pub struct Embed {
 }
 
 /// 3x3 convolution of a channels-last image (t x f x cin), PyTorch weight [cout][cin][3][3], no time
-/// padding, `pf` frequency padding, strides (st, sf), then swoosh_r. Eight output channels per SIMD
-/// register (cout is a multiple of 8): each channel still adds its taps in PyTorch order, rounding
-/// each product and each sum, so the values are the scalar loop's.
-priv fn conv3(x: [f32], t: u64, f: u64, cin: u64, w: [f32], b: [f32], st: u64, sf: u64, pf: u64) -> (Vec<f32>, u64, u64) needs { std.tasks.Tasks } {
+/// padding, `pf` frequency padding, strides (st, sf), then swoosh_r, or the Zapformer's swash when
+/// `swash`. Eight output channels per SIMD register (cout is a multiple of 8): each channel still adds
+/// its taps in PyTorch order, rounding each product and each sum, so the values are the scalar loop's.
+priv fn conv3(x: [f32], t: u64, f: u64, cin: u64, w: [f32], b: [f32], st: u64, sf: u64, pf: u64, swash: bool) -> (Vec<f32>, u64, u64) needs { std.tasks.Tasks } {
     let cout = b.len()
     let to = (t - 3) / st + 1
     let fo = (f + 2 * pf - 3) / sf + 1
@@ -423,7 +423,7 @@ priv fn conv3(x: [f32], t: u64, f: u64, cin: u64, w: [f32], b: [f32], st: u64, s
                 co += 8 * n
             }
         }
-        for k in 0u64..out.len() { out[k] = swoosh_r(out[k]) }
+        for k in 0u64..out.len() { out[k] = if swash { zap_swash_of(out[k]) } else { swoosh_r(out[k]) } }
         out
     })
     (y, to, fo)
@@ -433,9 +433,9 @@ priv const FW: u64 = 19
 priv const C3: u64 = 128
 
 priv fn Embed.forward(e: Embed, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
-    let (x0, t0, f0) = conv3(feats, t, 80, 1, e.c0w, e.c0b, 1, 1, 1)
-    let (x1, t1, f1) = conv3(x0, t0, f0, 8, e.c1w, e.c1b, 2, 2, 0)
-    let (x2, tc, _f2) = conv3(x1, t1, f1, 32, e.c2w, e.c2b, 1, 2, 0)
+    let (x0, t0, f0) = conv3(feats, t, 80, 1, e.c0w, e.c0b, 1, 1, 1, false)
+    let (x1, t1, f1) = conv3(x0, t0, f0, 8, e.c1w, e.c1b, 2, 2, 0, false)
+    let (x2, tc, _f2) = conv3(x1, t1, f1, 32, e.c2w, e.c2b, 1, 2, 0, false)
     let row = FW * C3
     // ConvNeXt: depthwise 7x7 (zero padding 3 in time and frequency), pw1, swoosh_l, pw2, residual
     let y = par_rows(tc, 4, |r0| {
