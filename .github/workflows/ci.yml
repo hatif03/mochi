@@ -34,14 +34,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mochi-macos-arm64
-          path: dist/mochi-macos-arm64.tar.gz
+          path: dist/Mochi-macos-arm64.dmg
 
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install LLVM
-        run: choco install llvm -y --no-progress
+      - name: Install LLVM and Inno Setup
+        run: choco install llvm innosetup -y --no-progress
       - name: Install Blood 0.0.28
         shell: pwsh
         run: |
@@ -75,4 +75,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mochi-windows-x64
-          path: dist/mochi-windows-x64.zip
+          path: |
+            dist/Mochi-Setup-x64.exe
+            dist/mochi-windows-x64.zip

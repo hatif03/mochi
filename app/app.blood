@@ -248,7 +248,7 @@ priv fn flash(mut s: AppState, phase: BarPhase, text: str) {
 
 // ---- listening ---------------------------------------------------------------------------
 
-priv fn ensure_engine(mut s: AppState, mut k: Kids) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn ensure_engine(mut s: AppState, mut k: Kids) needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let want = resolve_pack(s.setup.default_lang) ?? ""
     if s.eng.alive && s.eng.pack == want {
         if s.eng.lang != s.setup.default_lang && !s.eng.busy() {
@@ -630,6 +630,12 @@ pub fn app_on(mut s: AppState, mut k: Kids, move msg: Msg, mut cmds: ui.Cmds<Msg
                 if std.sys.Fs.exists(show) ?? false {
                     std.sys.Fs.remove(show) catch { std.sys.IoError { .. } => () }
                     s.main_visible = true
+                }
+                // The Windows installer and uninstaller drop this file to close a running Mochi.
+                let quit = std.path.join(s.models, "mochi-quit")
+                if std.sys.Fs.exists(quit) ?? false {
+                    std.sys.Fs.remove(quit) catch { std.sys.IoError { .. } => () }
+                    s.quit = true
                 }
             }
         }

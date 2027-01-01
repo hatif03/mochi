@@ -50,7 +50,7 @@ pub fn end_child(mut slot: Option<std.sys.IoChild>) needs { std.sys.Process } {
 }
 
 /// Start (or restart) the engine on the pack that holds `lang`.
-pub fn engine_start(mut e: Engine, mut kid: Option<std.sys.IoChild>, models: str, lang: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn engine_start(mut e: Engine, mut kid: Option<std.sys.IoChild>, models: str, lang: str) needs { HostIo, std.sys.Process, std.sys.Fs, std.sys.Env } {
     engine_stop(mut e, mut kid)
     e.error = ""
     let pack = resolve_pack(lang) ?? ""

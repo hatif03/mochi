@@ -95,6 +95,33 @@ How to add a row: date, machine, command, metric, value, source.
 
 Machine for L61–L68: HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, Intel Core i5-1235U, 16,835,264,512 bytes RAM, Intel Iris Xe, Blood 0.0.28, Clang 23.1.7. Screenshots: [media/system-ram.png](media/system-ram.png), [media/task-manager.png](media/task-manager.png).
 
+### Resident engine, packaged app, downloads (2027-01-01, flow-ui)
+
+Machine for L69–L84: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Iris Xe unused, Blood 0.0.28 #905363dd, Clang 23.1.7), on mains power, other apps open. Card: [media/bench-2027-01-01-i5-1235u.png](media/bench-2027-01-01-i5-1235u.png). Raw: [bench/results/](../bench/results/).
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L69 | Serve mode, scalar dot vs SIMD `dot8` (f32x8 FMA), warm clip | en 3717 → 1597 ms; ru 3414 → 1755; hi 10265 → 2765; hi-Deva 5675 → 2833; ur 3847 → 1848; zh-Hans 4320 → 2694; ja 4972 → 2901; ja-Hira 5156 → 2682; ja-Kana 5576 → 2738. All 9 match the oracle both ways | one `serve` per case, clip sent twice, second timed; scalar build vs SIMD build of `engine/` |
+| L70 | `BLOOD_THREADS` sweep, `en` warm | 2: 2112 ms; 4: 2758; 6: 2128; 8: 1654; 12: 1678. Default (unset) kept | same harness |
+| L71 | `scripts/bench.py`, 9 cases, 3 warm runs, median, run 1 (02:22Z) | warm 976 (en) to 1912 ms (ja-Kana); RTF 0.18–0.35; load 260–642 ms; 9/9 match | `python scripts/bench.py` |
+| L72 | Same, run 2 (02:24Z), two minutes later | warm 1079 (ru) to 3283 ms (ja-Hira); RTF 0.19–0.59; 9/9 match. ja-Hira jumped 1.8 s → 3.3 s between runs: laptop noise, quote ranges | [bench/results/2027-01-01-…-i5-1235u.md](../bench/results/2027-01-01-hp-laptop-14s-dy5xxx-12th-gen-intel-r-core-tm-i5-1235u.md) |
+| L73 | Engine peak working set with one pack loaded | en-ru-uk 292 MB; hi-mr-ur 319 MB; ja 302 MB; zh 359 MB | `PeakWorkingSet64` after the runs, same bench |
+| L74 | App path, `mochi try fixtures/en.wav` (5.352 s audio) | cold wall 1461 ms (load 287); warm wall 1068 ms vs engine 1066 ms: about 2 ms for the pipe round trip | `app/mochi.exe try` through `engine_client` |
+| L75 | Same from the packaged GUI exe, other working folder | cold 1419 ms; warm 1027 ms; cleaned text matches the oracle as one line | `dist/Mochi/Mochi.exe try` |
+| L76 | Onboarding download, helpers + `en-ru-uk` (39,930,618 gz bytes) | 5.5–5.6 MB/s from Hugging Face; progress per 4 MiB range; done in about 8 s | packaged `Mochi.exe` onboarding; [onboarding-download.png](media/onboarding-download.png) |
+| L77 | Helpers download from the packaged GUI exe | 3 files, 6,529,683 gz bytes, 3 s wall, progress lines on the pipe | `Mochi.exe helpers --progress --models DIR` |
+| L78 | UI process working set, onboarding, engine in its own process | ~175 MB `mochi.exe`; engine child ~266 MB | Task Manager / `Get-Process` |
+| L79 | `app/mochi.exe` release | 5,217,280 bytes | `blood build --release -o mochi` |
+| L80 | `engine/mochi-engine.exe` release | 1,394,688 bytes | `blood build --release -o mochi-engine` |
+| L81 | Packaged `Mochi.exe` (GUI subsystem + icon) | 5,243,904 bytes | `scripts/package-windows.ps1` |
+| L82 | Portable zip | 3,319,048 bytes (no models) | same |
+| L83 | Packaged app quits on the installer's request | app and engine gone within 1.5 s of `models/mochi-quit` | `Set-Content models/mochi-quit` |
+| L84 | Disk for one language | en-ru-uk 36.5 MiB + helpers 7.1 MiB + binaries 6.3 MiB | local files |
+
+What the app itself records per dictation (`models/mochi-history.json`, `models/mochi-stats.json`): words, audio ms, engine ms split into VAD, encoder and decoder, release-to-paste ms, device. Time saved = words × 60 / 52 WPM (average typing speed, Dhakal et al., CHI 2018) − speaking time − waiting time, floored at 0. Home shows words, time saved, speaking WPM, and the median release-to-paste of the last 20 dictations.
+
+CI runs `scripts/bench.py` on GitHub's `windows-latest` and `macos-latest` (Apple Silicon, Metal and `--cpu`) runners and writes the table to the job summary. Those are shared VMs: label them as such and never mix them into the laptop rows.
+
 Unmeasured on this laptop: TinyASR Rust realtime factor on these WAVs, live mic latency, end-to-end paste latency after a spoken utterance, WER, Metal decoder on Apple Silicon.
 
 ## Published upstream: tinyasr.blood
@@ -187,3 +214,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L46–L49: Blood tinypar probability and format match, plus wall times. |
 | 2027-01-01 | Rule added: every benchmark row must name the machine spec. Local rows attach system and RAM screenshots when possible. |
 | 2027-01-01 | L61–L68: rewrite P0 file pass, peak RAM, idle hub/overlay RAM, binary sizes, and UI screenshots. |
+| 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |

@@ -10,7 +10,7 @@ priv fn cmd_catalog() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     0
 }
 
-priv fn cmd_status() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn cmd_status() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
     let helpers = helpers_ready(dir)?
@@ -44,12 +44,12 @@ priv fn fetch_flags(a: [str], from: u64) -> FetchFlags {
     f
 }
 
-priv fn flag_dir(f: FetchFlags) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+priv fn flag_dir(f: FetchFlags) -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     if f.models.len() > 0 { return f.models.clone() }
     models_dir()?
 }
 
-priv fn cmd_helpers(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+priv fn cmd_helpers(a: [str]) -> u8 needs { HostIo, http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
     let f = fetch_flags(a, 1)
     let dir = flag_dir(f)?
     let t0 = std.perf.now_ns()
@@ -60,7 +60,7 @@ priv fn cmd_helpers(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env
     0
 }
 
-priv fn cmd_fetch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+priv fn cmd_fetch(a: [str]) -> u8 needs { HostIo, http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
     let arg = a[1]
     let f = fetch_flags(a, 2)
     let pack = resolve_pack(arg) ?? ""
@@ -84,7 +84,7 @@ priv fn cmd_fetch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, 
 
 /// try FILE.wav: one clip through the same resident-engine path the app uses, twice (the first
 /// includes loading the pack), then the cleanup step. Prints the serve replies and timings.
-priv fn cmd_try(wav: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { HostError, std.sys.IoError } {
+priv fn cmd_try(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { HostError, std.sys.IoError } {
     let dir = models_dir()?
     let doc = refresh_setup(dir)?
     let full = std.path.normalize(wav)

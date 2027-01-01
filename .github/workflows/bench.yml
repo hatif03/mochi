@@ -1,0 +1,99 @@
+name: bench
+
+# scripts/bench.py on GitHub's hosted runners. These are shared VMs (windows-latest: x64 VM;
+# macos-latest: Apple Silicon VM): the job summary names the runner image, and docs/METRICS.md
+# keeps these numbers apart from measurements on real machines.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["engine/**", "scripts/bench.py", ".github/workflows/bench.yml"]
+  pull_request:
+    paths: ["engine/**", "scripts/bench.py", ".github/workflows/bench.yml"]
+
+permissions:
+  contents: read
+
+env:
+  PACKS: en-ru-uk hi-mr-ur zh ja
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM
+        run: choco install llvm -y --no-progress
+      - name: Install Blood 0.0.28
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip -OutFile blood.zip
+          Invoke-WebRequest https://github.com/anomalyco/blood/releases/download/v0.0.28/SHA256SUMS.txt -OutFile SHA256SUMS.txt
+          $want = ((Select-String -Path SHA256SUMS.txt -Pattern "blood-0.0.28-windows-x86_64.zip").Line -split "\s+")[0]
+          $got = (Get-FileHash blood.zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $want.ToLower()) { throw "Blood zip hash mismatch" }
+          $dest = Join-Path $env:RUNNER_TEMP "blood"
+          Expand-Archive blood.zip -DestinationPath $dest -Force
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter blood.exe | Select-Object -First 1
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build
+        shell: pwsh
+        env:
+          BLOOD_TOOLCHAIN_AUTO: "1"
+        run: |
+          cd engine
+          blood build --release -o mochi-engine
+          cd ..\app
+          blood build --release -o mochi
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ env.PACKS }}
+      - name: Fetch models
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          .\app\mochi.exe helpers --models models
+          foreach ($p in $env:PACKS.Split(" ")) { .\app\mochi.exe fetch $p --models models }
+      - name: Bench
+        run: python scripts/bench.py --models models
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-windows
+          path: bench/results
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.28
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-macos-arm64.tar.gz -o blood-0.0.28-macos-arm64.tar.gz
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.28/SHA256SUMS.txt -o SHA256SUMS.txt
+          grep "  blood-0.0.28-macos-arm64.tar.gz$" SHA256SUMS.txt | shasum -a 256 -c
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf blood-0.0.28-macos-arm64.tar.gz -C "$HOME/.local/blood"
+          BLOOD_BIN=$(find "$HOME/.local/blood" -type f -name blood | head -n 1)
+          echo "$(dirname "$BLOOD_BIN")" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          chmod +x scripts/mac-build.sh
+          ./scripts/mac-build.sh
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ env.PACKS }}
+      - name: Fetch models
+        run: |
+          mkdir -p models
+          ./app/mochi helpers --models models
+          for p in $PACKS; do ./app/mochi fetch "$p" --models models; done
+      - name: Bench (Metal, then --cpu)
+        run: python3 scripts/bench.py --models models
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-macos
+          path: bench/results

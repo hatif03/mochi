@@ -22,15 +22,37 @@ pub fn resolve_pack(arg: str) -> Option<str> {
 
 /// Directory of the running program, from `argv[0]` (a full path when Explorer, Finder, or a
 /// shortcut starts Mochi; bare when a shell found it on PATH, then "").
-pub fn exe_dir() -> str needs { std.sys.Env } {
-    let raw = std.os.argv0_bytes() ?? std.bytes.Bytes.new()
-    let p = raw.to_str() ?? ""
-    if p.len() == 0 { return "" }
-    std.path.parent(p) ?? ""
+/// The folder holding this executable. Asks the OS first: argv[0] can be a bare name.
+pub fn exe_dir() -> str needs { HostIo, std.sys.Env } {
+    let own = exe_path()
+    let p = if own.len() > 0 { own } else { (std.os.argv0_bytes() ?? std.bytes.Bytes.new()).to_str() ?? "" }
+    dir_of(p)
+}
+
+/// Everything before the last `/` or `\`, "" for a bare name. std.path.parent splits on `/` only,
+/// and GetModuleFileNameW gives backslashes.
+pub fn dir_of(p: str) -> str {
+    let cut: u64 = 0
+    let found = false
+    for i in 0u64..p.len() {
+        let b = p.byte(i)
+        if b == '/' || b == '\\' {
+            cut = i
+            found = true
+        }
+    }
+    if !found { return "" }
+    p[0..cut].clone()
+}
+
+test "dir of windows and unix paths" {
+    assert(dir_of("D:\\apps\\Mochi\\Mochi.exe") == "D:\\apps\\Mochi")
+    assert(dir_of("/Applications/Mochi.app/Contents/MacOS/mochi") == "/Applications/Mochi.app/Contents/MacOS")
+    assert(dir_of("mochi.exe") == "")
 }
 
 /// A Mac app bundle is signed and read-only in spirit: keep its models in Application Support.
-priv fn bundle_models_dir() -> str needs { std.sys.Env } {
+priv fn bundle_models_dir() -> str needs { HostIo, std.sys.Env } {
     let dir = exe_dir()
     if !dir.ends_with("Contents/MacOS") { return "" }
     let home = std.sys.home_dir() ?? ""
@@ -38,7 +60,7 @@ priv fn bundle_models_dir() -> str needs { std.sys.Env } {
     std.path.join(home, "Library/Application Support/Mochi/models")
 }
 
-pub fn models_dir() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+pub fn models_dir() -> str needs { HostIo, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let env = std.sys.Env.var("MOCHI_MODELS") ?? ""
     if env.len() > 0 { return env }
     let bundle = bundle_models_dir()
