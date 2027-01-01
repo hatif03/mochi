@@ -81,7 +81,15 @@ priv fn run_home() -> u8 needs { http.Client, HostIo, std.sys.Fs, std.sys.Env, s
         let again = refresh_setup(dir)?
         if again.langs.len() == 0 || !helpers_ready(dir)? { return 0 }
     }
-    run_hub()?
+    run_home_loop()?
+}
+
+priv fn run_home_loop() -> u8 needs { http.Client, HostIo, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, ui.WindowHost } fails { HostError, std.sys.IoError } {
+    loop {
+        let code = run_hub()?
+        if code != 3u8 { return code }
+        let _ = run_ui()?
+    }
 }
 
 priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost, HostIo } fails { FetchError, HostError, std.sys.IoError } {
@@ -95,7 +103,7 @@ priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, s
             cmd_fetch(a[1])?
         }
         "setup" => run_ui()?
-        "hub" => run_hub()?
+        "hub" => run_home_loop()?
         "dictate" => dictate_overlay()?
         "dictate-cli" => dictate_loop()?
         "dictate-file" => {

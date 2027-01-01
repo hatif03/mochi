@@ -1,6 +1,6 @@
 # Apple Silicon
 
-This tree already contains the Mac engine path, mic, hotkey, paste, overlay, and hub. A teammate on an Apple Silicon Mac builds once, then runs and debugs. Do not start from a blank Xcode project.
+This tree already contains the Mac engine path, mic, hotkey, paste, overlay, and hub. GitHub CI builds `mochi-macos-arm64.tar.gz` on Apple Silicon. A teammate can download that archive, or build once with `scripts/mac-build.sh`, then run and debug. Do not start from a blank Xcode project.
 
 ## What is already in the tree
 

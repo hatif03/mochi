@@ -1,6 +1,6 @@
 # Mochi architecture
 
-Date: 2027-01-01. Status: engine CPU path, language setup, Windows dictation, rewrite P0, hub UI, and Mac sources are in the tree. Apple Silicon still needs a Mac run.
+Date: 2027-01-01. Status: engine CPU path, language setup, Windows dictation, rewrite P0, hub UI, and Apple Silicon CI builds are in the tree. A Mac run is still required for permissions, Metal vs CPU transcripts, and Mac metrics.
 
 ## Thesis
 

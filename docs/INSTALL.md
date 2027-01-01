@@ -7,7 +7,7 @@ You do not need to clone the repo or install a compiler.
 1. Download `mochi-windows-x64.zip` from [GitHub Releases](https://github.com/hatif03/mochi/releases).
 2. Check the SHA-256 against `SHA256SUMS.txt` on that same release.
 3. Unzip the folder.
-4. Double-click `Start Mochi.bat` or `mochi.exe`. To add languages later, run `Start Setup.bat`.
+4. Double-click `Start Mochi.bat` or `mochi.exe`. To add languages later, click **Languages** in the home window, or run `Start Setup.bat`.
 5. On first launch, download helpers and add a language. English is in the `en-ru-uk` pack.
 6. Hold **Ctrl+Win**, speak, release. Esc cancels.
 

@@ -12,12 +12,10 @@ You do not need to clone this repo or install a compiler.
 
 | Platform | File | First launch |
 | --- | --- | --- |
-| Windows 10/11 x64 | [mochi-windows-x64.zip](https://github.com/hatif03/mochi/releases) | Unzip, run `Start Mochi.bat` |
-| Apple Silicon macOS 15+ | [mochi-macos-arm64.tar.gz](https://github.com/hatif03/mochi/releases) | Unpack, run `Start Mochi.command` |
+| Windows 10/11 x64 | [mochi-windows-x64.zip](https://github.com/hatif03/mochi/releases/latest/download/mochi-windows-x64.zip) | Unzip, run `Start Mochi.bat` |
+| Apple Silicon macOS 15+ | [mochi-macos-arm64.tar.gz](https://github.com/hatif03/mochi/releases/latest/download/mochi-macos-arm64.tar.gz) | Unpack, run `Start Mochi.command` |
 
-Check the zip against `SHA256SUMS.txt` on the same release. Builds are unsigned today. Full steps: [docs/INSTALL.md](docs/INSTALL.md).
-
-Until the first tagged release is published, CI artifacts on `main` are the downloadable builds.
+Check the archive against [`SHA256SUMS.txt`](https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt) on the same release. Builds are unsigned today. Full steps: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Use
 

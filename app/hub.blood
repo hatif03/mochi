@@ -28,6 +28,7 @@ pub struct HubState {
     pub src: str = ""
     pub dst: str = ""
     pub dict_n: u64 = 0
+    pub want_setup: bool = false
 }
 
 pub fn talk_hint() -> str {
@@ -163,7 +164,7 @@ pub fn hub_on(mut s: HubState, move msg: HubMsg, mut cmds: ui.Cmds<HubMsg>) need
                 hub_finish_hold(mut s)
             }
         }
-        HubMsg.Setup => { s.status = "Open language setup with mochi setup, or Start Setup.bat in the download folder." }
+        HubMsg.Setup => { s.want_setup = true }
         HubMsg.Word { q } => { s.word = q }
         HubMsg.Src { q } => { s.src = q }
         HubMsg.Dst { q } => { s.dst = q }
@@ -225,6 +226,7 @@ pub fn run_hub() -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Process,
         r.sh.window(ui.app.MAIN, "Mochi", 820.0, 680.0)
         r.sh.every("tick", std.time.millis(20), HubMsg.Tick)
         r.reconcile_windows()
+        if s.want_setup { return 3u8 }
         if !opened {
             if !r.is_open(ui.app.MAIN) { return 2u8 }
             opened = true
