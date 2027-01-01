@@ -186,13 +186,37 @@ int32_t ms_autostart_on(void) {
     }
 }
 
-int32_t ms_clipboard_set(const uint8_t *s, size_t n) {
+// Text on the pasteboard. `transient` adds the nspasteboard.org marker that clipboard managers skip:
+// a dictation sits there only for the paste, and the old clipboard comes back right after.
+// http://nspasteboard.org
+int32_t ms_clipboard_set(const uint8_t *s, size_t n, int32_t transient) {
     @autoreleasepool {
         NSString *text = [[NSString alloc] initWithBytes:s length:n encoding:NSUTF8StringEncoding];
         if (!text) return -1;
         NSPasteboard *pb = [NSPasteboard generalPasteboard];
         [pb clearContents];
-        return [pb setString:text forType:NSPasteboardTypeString] ? 0 : -1;
+        if (![pb setString:text forType:NSPasteboardTypeString]) return -1;
+        if (transient) [pb setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
+        return 0;
+    }
+}
+
+// Shows a folder in Finder. Only a directory: nothing here can start a program.
+int32_t ms_open_folder(const uint8_t *s, size_t n) {
+    @autoreleasepool {
+        NSString *p = [[NSString alloc] initWithBytes:s length:n encoding:NSUTF8StringEncoding];
+        BOOL dir = NO;
+        if (!p || ![[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dir] || !dir) return -1;
+        return [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:p isDirectory:YES]] ? 0 : -1;
+    }
+}
+
+// Opens a fixed System Settings pane: 0 microphone privacy, 1 sound input.
+int32_t ms_open_settings(int32_t which) {
+    @autoreleasepool {
+        NSString *u = which == 0 ? @"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+                                 : @"x-apple.systempreferences:com.apple.preference.sound?input";
+        return [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:u]] ? 0 : -1;
     }
 }
 
