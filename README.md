@@ -1,4 +1,4 @@
-# [![Mochi: talk, Mochi types](docs/media/banner.png)](https://hatif03.github.io/mochi/)
+# [![Mochi: talk, Mochi types](docs/media/banner.png)](https://mochi.devs.surf/)
 
 <p align="center">
   <b>Hold a key, talk, let go. Clean text lands wherever you type.</b><br>
@@ -9,6 +9,7 @@
   <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-7A1F2B"></a>
   <a href="#download"><img alt="Windows and macOS" src="https://img.shields.io/badge/platform-Windows_%26_macOS-7A1F2B"></a>
   <a href="https://blood-lang.org/"><img alt="Written in Blood" src="https://img.shields.io/badge/written_in-Blood-7A1F2B"></a>
+  <a href="https://mochi.devs.surf"><img alt="devs.surf" src="https://devs.surf/badges/subdomain.svg"></a>
 </p>
 
 <p align="center">
@@ -19,7 +20,7 @@
   <a href="#privacy">Privacy</a> ·
   <a href="#build-from-source">Build</a> ·
   <a href="#docs">Docs</a> ·
-  <a href="https://hatif03.github.io/mochi/">Website</a>
+  <a href="https://mochi.devs.surf/">Website</a>
 </p>
 
 <p align="center">

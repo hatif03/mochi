@@ -61,7 +61,7 @@ Nobody has run Mochi on a real Mac yet; GitHub's Mac runners are VMs. For each r
 4. **Control + Command + V** pastes the last dictation again.
 5. Quit and reopen: no second download, and history is kept. "Start Mochi when I log in" survives a restart.
 6. Turn VoiceOver on, and note what its **Control + Option** modifier does to the talk key (see [ROADMAP.md](ROADMAP.md)).
-7. From a source build, run `python3 scripts/bench.py --models "$HOME/Library/Application Support/Mochi/models"`. It runs every installed pack on Metal, then with `--cpu`, and prints the machine record; add the rows to [METRICS.md](METRICS.md).
+7. From a source build, fetch the four benchmark packs and run the same bench as CI: `mkdir -p models && ./app/mochi helpers --models models && for p in en-ru-uk hi-mr-ur zh ja; do ./app/mochi fetch "$p" --models models; done && python3 scripts/bench.py --models models`. It runs every case on Metal, then with `--cpu`, and writes the machine record to `bench/results/`. Add the rows to [METRICS.md](METRICS.md).
 
 Record the film's Mac footage on the same machine: [film/README.md](../film/README.md).
 
