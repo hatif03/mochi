@@ -1,0 +1,161 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .stage {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0px 0px 200px 0px);
+    }
+    .cam {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: 0 0;
+    }
+    /* The window box, its image and the underline are placed from TAKE in the script below. */
+    .win {
+      position: absolute;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 10px 24px rgba(28, 20, 23, 0.35);
+    }
+    .win img {
+      position: absolute;
+      display: block;
+    }
+    .title {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 886px;
+      height: 80px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 900;
+      font-size: 64px;
+      line-height: 80px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .title .line,
+    .title .w {
+      display: inline-block;
+    }
+    #private-mark {
+      position: absolute;
+      background: var(--blush, #c9475a);
+      transform-origin: 0 50%;
+    }
+  </style>
+  <div id="root" data-composition-id="private" data-width="1920" data-height="1080">
+    <div id="private-stage" class="stage">
+      <div id="private-cam" class="cam">
+        <div id="private-win" class="win" data-layout-allow-overflow>
+          <img id="private-home" class="clip" src="assets/home.png" alt="Mochi's Home page" data-start="0" data-duration="4" data-track-index="0" />
+        </div>
+        <div id="private-mark"></div>
+      </div>
+    </div>
+    <div id="private-t1" class="title clip" data-start="0.6" data-duration="2.75" data-track-index="1"><span class="line"><span class="w">Your</span> <span class="w">audio</span> <span class="w">stays</span> <span class="w">on</span> <span class="w">your</span> <span class="w">computer</span></span></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- From the footage (film/README.md, "Swap in new footage") ----
+      // home.png: a screenshot of the same window as take1, 1504 x 998, 2 px border cropped.
+      const TAKE = { w: 1504, h: 998, crop: 2, scale: 0.76, top: 62 };
+      // Match cut. FROM: where setup.html's last frame shows the Try sentence (screen centre, width).
+      // SENTENCE: the same sentence in Home's Recent list (source centre, width).
+      const FROM = { centre: [960, 382.24], width: 1.9 * 717 * 0.76 };
+      const SENTENCE = { centre: [668.5, 684], width: 557 };
+      const BYTES = [911, 490]; // the Cost card, "Audio sent to a server: 0 bytes"
+      const UNDERLINE = [586, 550, 648, 553]; // under "0 bytes": x0, y0, x1, y1
+      const PAGE = [915, 870]; // the empty page below Recent, where the camera dives
+      // ---- End of the footage numbers ----
+
+      const boxW = Math.floor((TAKE.w - 2 * TAKE.crop) * TAKE.scale);
+      const boxH = Math.floor((TAKE.h - 2 * TAKE.crop) * TAKE.scale);
+      const left = Math.floor((1920 - boxW) / 2);
+      const px = (n) => `${n}px`;
+      // Source pixel (sx, sy) in window-box coordinates on the unmoved stage.
+      const sx = (x) => left + (x - TAKE.crop) * TAKE.scale;
+      const sy = (y) => TAKE.top + (y - TAKE.crop) * TAKE.scale;
+      Object.assign(document.querySelector("#private-win").style, { left: px(left), top: px(TAKE.top), width: px(boxW), height: px(boxH) });
+      Object.assign(document.querySelector("#private-home").style, {
+        left: px(-TAKE.crop * TAKE.scale),
+        top: px(-TAKE.crop * TAKE.scale),
+        width: px(TAKE.w * TAKE.scale),
+        height: px(TAKE.h * TAKE.scale),
+      });
+      const [x0, y0, x1, y1] = UNDERLINE;
+      Object.assign(document.querySelector("#private-mark").style, {
+        left: px(sx(x0)),
+        top: px(sy(y0)),
+        width: px((x1 - x0) * TAKE.scale),
+        height: px((y1 - y0) * TAKE.scale),
+        borderRadius: px(((y1 - y0) * TAKE.scale) / 2),
+      });
+
+      // Camera: centre source point (x, y) at screen (tx, ty), scale s.
+      const at = ([x, y], s, tx, ty) => ({ x: tx - s * sx(x), y: ty - s * sy(y), scale: s });
+      const match = at(SENTENCE.centre, FROM.width / (SENTENCE.width * TAKE.scale), ...FROM.centre);
+      const bytes = at(BYTES, 1.9, 960, 440);
+      const white = at(PAGE, 5 / TAKE.scale, 960, 540); // the page's white fills the frame
+
+      const chain = (sel, segs) =>
+        segs.forEach(([a, b, from, to, ease], i) =>
+          tl.fromTo(
+            sel,
+            { ...from },
+            { ...to, duration: b - a - (i < segs.length - 1 ? 1e-4 : 0), ease, immediateRender: i === 0 },
+            a,
+          ),
+        );
+      chain("#private-cam", [
+        [0, 0.6, match, match, "none"],
+        [0.6, 1.4, match, bytes, "power2.inOut"],
+        [1.4, 3.5, bytes, bytes, "none"],
+        [3.5, 4, bytes, white, "power3.in"],
+      ]);
+
+      tl.fromTo("#private-mark", { scaleX: 0 }, { scaleX: 1, duration: 0.35, ease: "power2.out" }, 1.6);
+
+      // The page becomes the end card's ground: the caption band opens as the camera dives in.
+      tl.fromTo(
+        "#private-stage",
+        { clipPath: "inset(0px 0px 200px 0px)" },
+        { clipPath: "inset(0px 0px 0px 0px)", duration: 0.5, ease: "power3.in" },
+        3.5,
+      );
+
+      // The caption blurs in whole; times come from its data-start and data-duration.
+      const cap = document.querySelector("#private-t1");
+      const tin = Number(cap.dataset.start);
+      const tout = tin + Number(cap.dataset.duration) - 0.2;
+      tl.fromTo(
+        "#private-t1 .line",
+        { opacity: 0, filter: "blur(8px)" },
+        { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power2.out" },
+        tin,
+      );
+      tl.fromTo(
+        "#private-t1 .line",
+        { opacity: 1, filter: "blur(0px)" },
+        { opacity: 0, filter: "blur(6px)", duration: 0.15, ease: "power2.in", immediateRender: false },
+        tout,
+      );
+
+      window.__timelines["private"] = tl;
+    })();
+  </script>
+</template>

@@ -138,7 +138,7 @@ Talk key → microphone (WASAPI on Windows, AVAudioEngine on a Mac) → 16 kHz c
 
 ## Docs
 
-[Install](docs/INSTALL.md) · [Languages](docs/LANGUAGES.md) · [Metrics ledger](docs/METRICS.md) · [Architecture](docs/ARCHITECTURE.md) · [Runtime](docs/RUNTIME.md) · [Mac notes](docs/MAC.md) · [Mascot](docs/AVATAR.md)
+[Install](docs/INSTALL.md) · [Languages](docs/LANGUAGES.md) · [Metrics ledger](docs/METRICS.md) · [Architecture](docs/ARCHITECTURE.md) · [Runtime](docs/RUNTIME.md) · [Mac notes](docs/MAC.md) · [Mascot](docs/AVATAR.md) · [Demo film](film/README.md)
 
 ## Contributing
 
