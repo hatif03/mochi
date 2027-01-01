@@ -12,7 +12,7 @@ Build Mochi: a local-first, open-source Wispr Flow alternative. The shipping app
 
 - Skills: `generate-avatar`, `blood`, `tinyasr` under `.agents/skills/`
 - Speech engine source: `engine/` (Mochi-owned Blood engine, adapted from the starting Blood port)
-- Frozen upstream snapshot: `third_party/tinyasr.blood/`
+- Starting Blood port: [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood). The snapshot Mochi started from was `third_party/tinyasr.blood/`, removed once `engine/` replaced it; it is still in git history (`git show 30e400e:third_party/tinyasr.blood/README.md`)
 - TinyASR Rust vendor tree: `vendor/tinyasr/`
 - Smoke binary: `tools/tinyasr-smoke/`
 - Pack census: `docs/PACK_CENSUS.json` and `tools/pack_census.py`
