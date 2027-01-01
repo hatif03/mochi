@@ -31,7 +31,7 @@ jobs:
         run: |
           chmod +x scripts/package-macos.sh
           ./scripts/package-macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mochi-macos-arm64
           path: dist/mochi-macos-arm64.tar.gz
@@ -72,7 +72,7 @@ jobs:
       - name: Pack
         shell: pwsh
         run: .\scripts\package-windows.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mochi-windows-x64
           path: dist/mochi-windows-x64.zip
