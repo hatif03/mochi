@@ -1,114 +1,143 @@
-# Mochi
+# [![Mochi: talk, Mochi types](docs/media/banner.png)](https://hatif03.github.io/mochi/)
 
-Local-first dictation. Hold a shortcut, speak, release, and cleaned text lands at the cursor. Audio stays on the machine.
+<p align="center">
+  <b>Hold a key, talk, let go. Clean text lands wherever you type.</b><br>
+  Private dictation for Windows and Mac. Your speech becomes text on your own computer: no account, no cloud, no subscription. Written in <a href="https://blood-lang.org/">Blood</a>.
+</p>
 
-Mochi is an open-source Wispr Flow alternative written in [Blood](https://blood-lang.org/). Speech uses [TinyASR](https://github.com/dkaraush/tinyasr) packs. Rewrite is local: fillers, spoken punctuation, Backtrack, lists, dictionary, and snippets.
+<p align="center">
+  <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-7A1F2B"></a>
+  <a href="#download"><img alt="Windows and macOS" src="https://img.shields.io/badge/platform-Windows_%26_macOS-7A1F2B"></a>
+  <a href="https://blood-lang.org/"><img alt="Written in Blood" src="https://img.shields.io/badge/written_in-Blood-7A1F2B"></a>
+</p>
 
-![Mochi avatar](assets/avatar/mochi.svg)
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#what-its-for">What it's for</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#the-keys">Keys</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="#docs">Docs</a> ·
+  <a href="https://hatif03.github.io/mochi/">Website</a>
+</p>
 
 ## Download
 
-You do not need to clone this repo or install a compiler.
-
-| Platform | File | First launch |
+| Platform | Download | Needs |
 | --- | --- | --- |
-| Windows 10/11 x64 | [mochi-windows-x64.zip](https://github.com/hatif03/mochi/releases/latest/download/mochi-windows-x64.zip) | Unzip, run `Start Mochi.bat` |
-| Apple Silicon macOS 15+ | [mochi-macos-arm64.tar.gz](https://github.com/hatif03/mochi/releases/latest/download/mochi-macos-arm64.tar.gz) | Unpack, run `Start Mochi.command` |
+| Windows 10 / 11 | **[Mochi-Setup-x64.exe](https://github.com/hatif03/mochi/releases/latest/download/Mochi-Setup-x64.exe)** (installer) or [portable zip](https://github.com/hatif03/mochi/releases/latest/download/mochi-windows-x64.zip) | 64-bit Intel or AMD with AVX2 (most PCs from 2015 on) |
+| Mac | **[Mochi-macos-arm64.dmg](https://github.com/hatif03/mochi/releases/latest/download/Mochi-macos-arm64.dmg)** | Apple Silicon, macOS 15 or later |
+| Linux | not yet | the engine builds; the app still needs a Linux keyboard hook, microphone and paste |
 
-Check the archive against [`SHA256SUMS.txt`](https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt) on the same release. Builds are unsigned today. Full steps: [docs/INSTALL.md](docs/INSTALL.md).
+The installer is per-user: no admin rights, a Start menu entry, and a clean uninstall from Settings → Apps. Nothing is code-signed yet, so Windows SmartScreen asks once (**More info → Run anyway**), and on a Mac you open it once, then choose **Open Anyway** in System Settings → Privacy & Security. Check files against [SHA256SUMS.txt](https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt). More: [docs/INSTALL.md](docs/INSTALL.md).
 
-## Use
+The first run is the setup. Pick your languages (each shows its size), watch them download, check the microphone, learn the key, and dictate a sentence before you leave.
 
-1. Allow the microphone. On a Mac, also allow Accessibility so paste can type.
-2. Add a language. English lives in the `en-ru-uk` pack. Any TinyASR code can be added later.
-3. Hold **Ctrl+Win** on Windows, or **Control+Option** on a Mac.
-4. Speak, then release. Esc cancels.
+<p align="center"><img src="docs/media/onboarding-welcome.png" width="760" alt="Mochi's first-run setup: Talk. Mochi types."></p>
 
-The home window shows the last paste, the raw transcript, literal mode, and the dictionary. Literal mode pastes the recognizer output. Undo rewrite puts the raw transcript on the clipboard.
+## What it's for
 
-Audio is 16 kHz mono. One language code runs per session. Auto language uses tinylid over the packs you installed.
+- **Writing without typing.** Email, chat, documents, code comments. Hold the key, say it, let go; Mochi pastes into the app you were in and puts your clipboard back.
+- **Privacy.** Audio never leaves the computer. The only network traffic is the one-time language download from Hugging Face.
+- **Many languages.** 38 TinyASR packs covering more than 100 language and script codes. Download only the ones you speak.
+- **Clean text.** Fillers go ("um", "uh"), spoken punctuation becomes punctuation ("period", "comma", "question mark"), plus lists, Backtrack, your dictionary and "say this, write that" replacements.
+- **Knowing what it saved you.** The home window counts words, time saved against typing, your speaking speed, and how long each dictation took from release to paste.
 
-## Demo
-
-The home window, overlay, and setup screens use maroon `#6B1D2A` on off-white `#F6F0E8`. Screenshots from the Windows laptop used for this tree:
-
-- [Home window](docs/media/hub.png)
-- [Dictation overlay](docs/media/overlay.png)
-- [Language setup](docs/media/setup.png)
-- [Machine and RAM](docs/media/system-ram.png)
-
-A short UI walkthrough of the home window, setup, and overlay on that laptop: [docs/media/demo.mp4](docs/media/demo.mp4). Machine and RAM screenshots: [docs/media/system-ram.png](docs/media/system-ram.png), [docs/media/task-manager.png](docs/media/task-manager.png).
-
-## Privacy
-
-- No account
-- No default telemetry
-- Models download only when you add a language
-- History and dictionary stay in the local `models/` folder
-
-## Languages
-
-Setup lists every TinyASR pack in [docs/LANGUAGES.md](docs/LANGUAGES.md). Script variants stay separate (`hi` / `hi-Deva`, `zh-Hans` / `zh-Hant`). Shared helpers are Silero VAD, tinylid, and tinypar.
+<p align="center">
+  <img src="docs/media/onboarding-download.png" width="380" alt="Setup downloading 23 MB of 40 MB at 5.5 MB/s">
+  <img src="docs/media/settings.png" width="380" alt="Settings: talk key presets, shortcuts, writing options">
+</p>
 
 ## Benchmarks
 
-Every number lives in [docs/METRICS.md](docs/METRICS.md). A row without the machine spec is incomplete.
+Time to turn a clip into text with the engine already loaded (Mochi keeps it loaded between dictations). CPU only. Every clip matched its reference transcript.
 
-Windows measurements in this repo were taken on:
+| Clip | HP Laptop 14s · Core i5-1235U · 16 GB · Windows 11 | GitHub Actions VM · EPYC 9V45, 2 cores / 4 threads · 16 GB · Windows Server 2025 |
+| --- | ---: | ---: |
+| English, 5.4 s | 0.98 – 1.11 s | 0.65 s |
+| Russian, 5.6 s | 1.03 – 1.08 s | 0.71 s |
+| Hindi, 7.0 s | 1.42 – 1.44 s | 1.14 s |
+| Urdu, 4.1 s | 1.28 – 1.44 s | 0.73 s |
+| Chinese (Simplified), 4.4 s | 1.51 – 1.81 s | 0.87 s |
+| Japanese, 5.6 s | 1.75 – 1.88 s | 1.28 s |
+| Engine memory, one pack loaded | 292 – 359 MB | 292 – 358 MB |
+| Oracle matches | 9 / 9 | 9 / 9 |
 
-| Field | Value |
+<sub>Laptop: two runs two minutes apart, median of 3 warm clips each; the spread is real laptop noise. The VM is a shared GitHub runner, so treat it as indicative. These are engine times, not yet the full release-to-paste time you feel. Windows GPUs are not used yet; on Apple Silicon the engine uses Metal, and the bench workflow measures it on GitHub's Mac runners. Raw results: <a href="bench/results/">bench/results</a>. Every number, with the machine it came from: <a href="docs/METRICS.md">docs/METRICS.md</a>.</sub>
+
+Measure your own machine (the record includes CPU, cores, RAM, GPU, OS, Blood and Clang versions, and leaves out your host and user name):
+
+```sh
+python scripts/bench.py            # writes bench/results/<date>-<machine>.md and .json
+```
+
+On disk: the app and the engine take 6.6 MB, each language pack 36 to 48 MB, shared helpers 7 MB.
+
+**Time and money.** Mochi computes time saved per dictation as words × 60 / 52 WPM (the average typing speed across 168,000 people, Dhakal et al., CHI 2018) minus the time you spent speaking and waiting. Mochi is free with no word limit; for comparison, Wispr Flow lists Pro at $12 a month billed yearly and a free plan of 2,000 words a week on Mac and Windows ([pricing](https://wisprflow.ai/pricing), [plans](https://docs.wisprflow.ai/articles/9559327591-flow-plans-and-what-s-included), checked January 2027).
+
+## The keys
+
+| Action | Windows | Mac |
+| --- | --- | --- |
+| Dictate (hold, let go to paste) | `Ctrl` + `Win` | `Control` + `Option` |
+| Hands-free (the talk key again stops) | `Ctrl` + `Win` + `Space` | `Control` + `Option` + `Space` |
+| Cancel while listening | `Esc` | `Esc` |
+| Paste the last dictation again | `Alt` + `Shift` + `Z` | `Control` + `Command` + `V` |
+| Copy the last dictation | `Alt` + `Shift` + `X` | `Control` + `Command` + `C` |
+| One-key talk presets | Right `Ctrl`, `Caps Lock` | `fn`, Right `Command` |
+
+## Privacy
+
+- **During setup:** the language packs you pick download from Hugging Face. Nothing is uploaded.
+- **While you dictate:** the microphone is on only while Mochi is listening. Each clip is written to Mochi's folder for the engine and deleted once it is transcribed.
+- **Ever:** no account, no analytics, no telemetry. History, dictionary and settings are plain JSON files in Mochi's `models` folder. Turn history off or clear it in Settings; uninstalling removes the folder.
+
+## Commands
+
+`Mochi.exe` (or `mochi` on a Mac) is also a small CLI. The packaged Windows app is a GUI program, so run these from a source build when you want to see output in a terminal.
+
+| Goal | Command |
 | --- | --- |
-| Host | HP Laptop 14s-dy5xxx |
-| OS | Windows 11 Home, 10.0.26300 |
-| CPU | Intel Core i5-1235U, 10 cores / 12 threads |
-| GPU | Intel Iris Xe |
-| RAM | 16 GB class, 16,835,264,512 bytes reported |
-| Blood | 0.0.28 |
-| Clang | 23.1.7 |
-
-Do not treat those rows as Apple Silicon results. Mac numbers belong in the ledger only after they are measured on a Mac, with that Mac's chip, RAM, and OS.
+| Open the app (setup on first run) | `mochi` |
+| What is installed | `mochi status` |
+| Every pack and language code | `mochi catalog` |
+| Download a language | `mochi fetch en-ru-uk` (a pack or a code) |
+| Time a clip through the app's engine path | `mochi try fixtures/en.wav` |
+| Record the microphone | `mochi record 5 clip.wav` |
 
 ## Build from source
 
-Windows needs Blood 0.0.28, Clang 16+, MSVC, and the Windows SDK.
+Windows: Blood 0.0.28, Clang 16 or newer, MSVC Build Tools and the Windows SDK.
 
 ```powershell
 $env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Program Files\LLVM\bin;" + $env:PATH
-cd engine
-blood build --release -o mochi-engine
-cd ..\app
-blood build --release -o mochi
+cd engine; blood build --release -o mochi-engine
+cd ..\app; blood test; blood build --release -o mochi
 .\mochi.exe
+.\..\scripts\package-windows.ps1     # dist\Mochi, the portable zip, and the installer if Inno Setup is installed
 ```
 
 Apple Silicon:
 
 ```sh
-./scripts/mac-build.sh
-./scripts/mac-debug.sh
+./scripts/mac-build.sh              # engine, app, tests
+./scripts/package-macos.sh          # dist/Mochi.app and dist/Mochi-macos-arm64.dmg
 ```
 
-The Mac teammate path is [docs/MAC.md](docs/MAC.md). After `mac-build.sh`, the remaining work is run, permissions, and debug.
+Tags `v*` build and publish every download ([release workflow](.github/workflows/release.yml)). The site in [site/](site/) deploys to GitHub Pages from `main`.
 
-Pack a download folder:
+## How it works
 
-```powershell
-.\scripts\package-windows.ps1
-```
+Talk key → microphone (WASAPI on Windows, AVAudioEngine on a Mac) → 16 kHz clip → a resident `mochi-engine serve` process (Silero VAD, then the TinyASR encoder and decoder; Metal on Apple Silicon) → local rewrite → paste → clipboard restored. The app and the engine are both Blood; the app keeps one engine alive and sends it one line per clip. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RUNTIME.md](docs/RUNTIME.md).
 
-```sh
-./scripts/package-macos.sh
-```
+## Docs
 
-## Architecture
-
-Hold-to-talk → mic → VAD → optional tinylid → TinyASR pack → local rewrite → paste with clipboard restore.
-
-Windows uses WASAPI and a Ctrl+Win hook. Apple Silicon keeps the Metal encoder when it opens. Packs with LSTM, `lang_dec`, decoder conv2, or TDT decode on the CPU until those Metal pieces land. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RUNTIME.md](docs/RUNTIME.md).
+[Install](docs/INSTALL.md) · [Languages](docs/LANGUAGES.md) · [Metrics ledger](docs/METRICS.md) · [Architecture](docs/ARCHITECTURE.md) · [Runtime](docs/RUNTIME.md) · [Mac notes](docs/MAC.md) · [Mascot](docs/AVATAR.md)
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports: [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports: [SECURITY.md](SECURITY.md). Every performance claim goes into [docs/METRICS.md](docs/METRICS.md) first, with the machine it was measured on.
 
 Do not send pull requests that add malware, unexpected network calls, or committed binaries.
 
@@ -117,8 +146,6 @@ Do not send pull requests that add malware, unexpected network calls, or committ
 - Speech models and original engine: [TinyASR](https://github.com/dkaraush/tinyasr) by dkaraush, Apache-2.0
 - Starting Blood speech port, referenced and adapted: [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood) by Mahimai Raja
 - Silence detection: [Silero VAD](https://github.com/snakers4/silero-vad), MIT
-- Avatar format: [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar), MIT
+- Mascot format: [Open Bot Avatar](https://github.com/DominikScholz/open-bot-avatar), MIT
 
-Full notices: [NOTICE](NOTICE). License: [Apache-2.0](LICENSE).
-
-This project is not affiliated with Wispr Flow.
+Full notices: [NOTICE](NOTICE). License: [Apache-2.0](LICENSE). Mochi is not affiliated with Wispr Flow.

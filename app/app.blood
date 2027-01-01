@@ -1344,7 +1344,7 @@ priv fn draw_settings(s: AppState, mut v: ui.View<Msg>) {
     }
     v.col("about", ui.Box.col(6.0).with_style(card).with_size(ui.Sizing.Fill, ui.Sizing.Hug)) { mut v =>
         v.text("h", "About", head)
-        v.text_box("a", "Mochi 0.2.0 · MIT license · speech recognition by TinyASR packs, run by a Blood engine on this computer.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
+        v.text_box("a", "Mochi 0.2.0 · Apache-2.0 license · speech recognition by TinyASR packs, run by a Blood engine on this computer.", ui.Sizing.Fill, ui.Sizing.Hug, mute)
     }
 }
 

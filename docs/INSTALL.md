@@ -1,34 +1,38 @@
 # Install Mochi
 
-You do not need to clone the repo or install a compiler.
+You do not need to clone the repo or install a compiler. Every file is on [GitHub Releases](https://github.com/hatif03/mochi/releases/latest), next to `SHA256SUMS.txt`.
 
-## Windows
+## Windows 10 and 11
 
-1. Download `mochi-windows-x64.zip` from [GitHub Releases](https://github.com/hatif03/mochi/releases).
-2. Check the SHA-256 against `SHA256SUMS.txt` on that same release.
-3. Unzip the folder.
-4. Double-click `Start Mochi.bat` or `mochi.exe`. To add languages later, click **Languages** in the home window, or run `Start Setup.bat`.
-5. On first launch, download helpers and add a language. English is in the `en-ru-uk` pack.
-6. Hold **Ctrl+Win**, speak, release. Esc cancels.
+Needs a 64-bit Intel or AMD processor with AVX2 (most PCs from 2015 on).
 
-Windows may warn that the app is unsigned. Only run a zip that came from the official Releases page.
+1. Download **Mochi-Setup-x64.exe**.
+2. Optional: check it. In PowerShell, `Get-FileHash .\Mochi-Setup-x64.exe` should match its line in `SHA256SUMS.txt`.
+3. Run it. It is not code-signed yet, so SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**. It installs for your user only, into `%LOCALAPPDATA%\Programs\Mochi`, with no admin prompt.
+4. Mochi opens on its setup: pick languages, let them download (about 40 MB for the first one), check the microphone, try the key, dictate a sentence.
+5. Hold **Ctrl + Win** in any app, talk, let go. **Esc** cancels.
+
+Closing the window keeps Mochi running so the key keeps working; **Quit Mochi** in the sidebar stops it. To remove it: Settings → Apps → Installed apps → Mochi → Uninstall. That also deletes its models, history, dictionary and the sign-in entry.
+
+**Portable instead:** download `mochi-windows-x64.zip`, unzip it anywhere you can write to, and run `Mochi.exe`. Models and history go into a `models` folder beside it; delete the folder to remove everything.
 
 ## Mac (Apple Silicon)
 
-1. Download `mochi-macos-arm64.tar.gz` from [GitHub Releases](https://github.com/hatif03/mochi/releases).
-2. Check the SHA-256 against `SHA256SUMS.txt`.
-3. Unpack, then open `Start Mochi.command`.
-4. If macOS blocks the app, run `xattr -cr` in the unpacked folder. These builds are not notarized yet.
-5. Allow Microphone and Accessibility.
-6. Hold **Control+Option**, speak, release.
+Needs an M1 or newer Mac with macOS 15 or later. Intel Macs are not supported.
 
-Intel Macs are not supported.
+1. Download **Mochi-macos-arm64.dmg**, open it, and drag **Mochi** to **Applications**.
+2. Open Mochi. It is not notarized yet, so macOS stops the first launch: open **System Settings → Privacy & Security**, scroll to the message about Mochi, choose **Open Anyway**, and confirm. (Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/Mochi.app`.)
+3. Allow the **Microphone** when asked. Allow **Accessibility** (and **Input Monitoring** if macOS asks) in Privacy & Security, so Mochi can see the talk key and paste.
+4. Follow the setup, then hold **Control + Option** in any app, talk, let go.
+
+Models, history and settings live in `~/Library/Application Support/Mochi/models`. To remove Mochi, quit it, delete `/Applications/Mochi.app` and that folder, and remove `~/Library/LaunchAgents/dev.mochi.app.plist` if you turned on "Start Mochi when I sign in".
+
+The Mac build is built and smoke-tested on GitHub's Mac runners; it has not been run on a physical Mac by the maintainers yet. Reports are welcome in [issues](https://github.com/hatif03/mochi/issues).
 
 ## After install
 
-- Languages: add more TinyASR codes from the setup window
-- Dictionary: keep a spelling, or replace a spoken word
-- Literal: paste the raw transcript
-- Undo rewrite: restore the raw transcript to the clipboard
+- **Languages:** add packs from the Languages page; one language is the default at a time.
+- **Dictionary:** words to keep spelled your way, and "when I say this, write that" replacements.
+- **Settings:** talk key preset, "paste exactly what I said" (skips the cleanup), history on or off, start at sign-in.
 
-Audio stays on the machine. Models download from Hugging Face `TelegramMessenger/TinyASR` when you add a language.
+Audio stays on the computer. The only downloads are the packs you pick, from Hugging Face `TelegramMessenger/TinyASR`.
