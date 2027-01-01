@@ -153,6 +153,19 @@ Machine for L98–L99: the machine table above (HP Laptop 14s-dy5xxx, Windows 11
 | L98 | `mochi polish` to IFM, `IFM/Jais-3-MoVA-36B-A4B`, through the system curl: a spoken three-item list (Settings' test sentence, and the same list in Hindi and in Arabic), 5 runs each | en median 1,151 ms (826–1,525); hi 1,628 (1,019–2,628); ar 1,045 (849–2,477). 15 of 15 came back as the numbered list with the speaker's words. Earlier, through `mochi try` on three structure clips: 982, 819 and 3,622 ms, the last one (prose that is not a list) returned unchanged | `python tools/polish_bench.py app/mochi.exe MODELS 5` |
 | L99 | App binary with AI formatting | `app/mochi.exe` 5,458,944 bytes (L95: 5,326,848) | `blood build --release` |
 
+### Faster engine, same output (2027-01-01, decoder-speed)
+
+Machine for L100–L103: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, Iris Xe unused: every run is on the CPU, Blood 0.0.28 #905363dd, Clang 23.1.7), on mains power, other apps open. Old engine: `main` at 13f78da (v0.3.0). New engine: branch `decoder-speed`. Command: `mochi-engine transcribe PACK CLIP --lang L --time` (20 s pieces, beam 4, no VAD). Clips: `fixtures/`, `fixtures/_tts/` (made by `tools/tts_clips.ps1`), and `fixtures/en.wav` repeated 4 times with 0.15 s gaps (22.0 s).
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L100 | Output, old vs new engine | byte-identical in 60 of 60: 30 cases, each as `--tokens` and through the `--vad` path (text with paragraphs). The cases: 8 English clips from 5.4 s to 87.6 s, `ru`, `hi`, `hi-Deva`, `ur`, `zh-Hans`, `ja`, `ja-Hira`, `ja-Kana`, and 14 FLEURS `ar_eg` dev clips with the Arabic pack | both engines on every case, outputs compared byte for byte |
+| L101 | Encoder, decoder and total, old → new: median of 5 rounds, the two engines' order swapped every round | `en`, 5.4 s: encoder 1341 → 780 ms, decoder 487 → 235, total 2383 → 1508 (−37%). `en`, 22.0 s: 5355 → 3046, 1898 → 915, 7644 → 4539 (−41%). `en`, 60.3 s: 16418 → 8040, 6958 → 2480, 23912 → 10974 (−54%). `hi-Deva`, 7.0 s: 1477 → 826, 972 → 542, 2946 → 1883 (−36%). `ja`, 5.6 s: 1748 → 1372, 552 → 489, 2817 → 2446 (−13%). Totals include loading the pack (about 0.5 s). Same text in every run | `python dec_time2.py OLD NEW 5` |
+| L102 | Engine peak working set, old → new | 22.0 s: 328.8 → 328.8 MB; 60.3 s: 338.6 → 341.9 MB; `ja`, 5.6 s: 302.2 → 302.2 MB | `PeakWorkingSet64`, sampled every 50 ms |
+| L103 | Release engine binary | 1,439,744 bytes (L95: 1,425,408) | `blood build --release` |
+
+What changed (see W5 and W6 for the profile behind it): the CPU encoder's serial loops (attention weighted sums, the conv module, activations, the front end's ConvNeXt and output linear, and the Zapformer's attention) now run in row blocks on all cores, and the Zipformer front end's three convolutions compute 8 output channels per SIMD register. The TDT beam search runs each prediction-network step once per token history instead of once per hypothesis. Every value is computed with the same operations in the same order as before, which is why L100 is byte-identical. Encoder plus decoder time over audio length is now about 0.18 for English on this laptop and no longer grows with length (L88, warm through `mochi try`: 0.24–0.32, growing).
+
 ### Linux build in WSL2 (a VM on this laptop, 2027-01-01)
 
 Machine for W1–W4: Ubuntu 24.04 in WSL2 (kernel-level VM, not a Linux install) on the laptop in the machine table (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), Blood 0.0.28 (#de7e0ab5), Ubuntu Clang 20.1.8, wgpu-native v29.0.1.1, Mesa lavapipe for rendering (software Vulkan, no GPU). Label every use of these rows as WSL2.
@@ -163,6 +176,8 @@ Machine for W1–W4: Ubuntu 24.04 in WSL2 (kernel-level VM, not a Linux install)
 | W2 | Streamed vs one pass, serve protocol | `F` 1,185 ms after the end vs `T` 1,850 ms; same text and paragraphs; error paths answer | `python3 scripts/e2e.py app/mochi engine/mochi-engine MODELS OUT` |
 | W3 | Release binaries and download | `app/mochi` 6,455,800 bytes, `engine/mochi-engine` 1,334,752 bytes, `dist/mochi-linux-x64.tar.gz` 6,816,452 bytes (with `libwgpu_native.so`) | `sh scripts/linux-build.sh`, `sh scripts/package-linux.sh` |
 | W4 | Oldest glibc the binaries load on | app 2.38, engine 2.34, `libwgpu_native.so` 2.28 | `objdump -T FILE` |
+| W5 | Where the engine's CPU time went before L101 (22.0 s clip, all threads; shares, not times) | `dot8` 42.5% (every matmul), `conv3` 15.4%, scalar `ln` and `exp` 10.4%, attention scores 5.6%, attention weighted sums 4.5%, front-end ConvNeXt and output linear 7.4%, conv module 2.8%. Inside the TDT search, `Decoding.feed` was about three quarters of the time | `perf record` (perf 6.8.12) on a `--symbols` release build in WSL2 |
+| W6 | Prediction-network steps in the TDT search, `fixtures/en.wav` | 330 feeds for 100 distinct token histories: 70% repeated a step already done, because a token emitted with several durations reaches several later frames with the same history | counters in a debug build in WSL2; the counts do not depend on the machine |
 
 ### GitHub Actions runners (shared VMs, 2027-01-01)
 
@@ -286,4 +301,5 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L92–L97: streaming parity and timing, the serve protocol, binary sizes, structure rules on real output, rule fuzzing. |
 | 2027-01-01 | L98–L99: AI formatting round trip to IFM (the provider and the network, not local speed), app size. |
 | 2027-01-01 | W1–W4: first Linux build, in WSL2 on this laptop: fixture transcript, streaming, sizes, glibc floor. |
+| 2027-01-01 | L100–L103 and W5–W6: the engine's serial encoder loops on all cores, SIMD front-end convolutions, one decoder step per token history. Byte-identical output on 60 cases, 13–54% less time, same peak memory. |
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |
