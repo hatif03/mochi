@@ -228,9 +228,19 @@
 (function () {
   var ua = navigator.userAgent, b = document.getElementById("primary");
   var rel = "https://github.com/hatif03/mochi/releases/latest/download/";
-  if (/Windows/.test(ua)) { b.href = rel + "Mochi-Setup-x64.exe"; b.textContent = "Download for Windows"; document.getElementById("dl-win").classList.add("here"); }
-  else if (/Macintosh|Mac OS X/.test(ua)) { b.href = rel + "Mochi-macos-arm64.dmg"; b.textContent = "Download for Mac"; document.getElementById("dl-mac").classList.add("here"); }
-  else if (/Linux/.test(ua) && !/Android|CrOS/.test(ua)) { b.href = rel + "mochi-linux-x64.tar.gz"; b.textContent = "Download for Linux (preview)"; document.getElementById("dl-src").classList.add("here"); }
+  function offer(file, label, card) { b.href = rel + file; b.textContent = label; document.getElementById(card).classList.add("here"); }
+  // Phones, tablets, Chromebooks and ARM Linux keep the plain button. iPhones say "like Mac OS X"
+  // and iPads asking for the desktop site say "Macintosh", so a Mac is "Macintosh" without touch.
+  if (/Windows/.test(ua)) offer("Mochi-Setup-x64.exe", "Download for Windows", "dl-win");
+  else if (/Macintosh/.test(ua) && !(navigator.maxTouchPoints > 1)) {
+    offer("Mochi-macos-arm64.dmg", "Download for Mac", "dl-mac");
+    // The Mac build is for Apple Silicon; Chromium browsers can tell an Intel Mac apart.
+    var uad = navigator.userAgentData;
+    if (uad && uad.getHighEntropyValues) uad.getHighEntropyValues(["architecture"]).then(function (h) {
+      if (h.architecture === "x86") { b.href = "#download"; b.textContent = "Download Mochi"; document.getElementById("dl-mac").classList.remove("here"); }
+    });
+  }
+  else if (/Linux x86_64/.test(ua)) offer("mochi-linux-x64.tar.gz", "Download for Linux (preview)", "dl-src");
   // Same formula as the app: typing time minus speaking time (the app also subtracts waiting).
   var ids = ["c-words", "c-type", "c-talk"], out = document.getElementById("c-out");
   function calc() {
