@@ -16,7 +16,17 @@ pub struct SetupDoc {
     pub history_days: u64 = 0
     /// The first-run walkthrough finished.
     pub onboarded: bool = false
+    /// The user picked the talk key. Until then a new install gets Wispr Flow's default for the
+    /// platform (`default_preset`), so people who switch keep their habit.
+    pub preset_chosen: bool = false
+    /// The bar stays on screen between dictations (Wispr Flow's "Show Flow Bar at all times").
+    pub show_bar: bool = true
+    /// A soft tone when listening starts and stops.
+    pub sounds: bool = true
 }
+
+/// Wispr Flow's default talk key: Caps Lock on Windows, fn on a Mac.
+pub fn default_preset(windows: bool) -> u64 { if windows { 2 } else { 1 } }
 
 pub fn setup_path(dir: str) -> str { std.path.join(dir, "mochi-setup.json") }
 

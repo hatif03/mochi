@@ -1,4 +1,5 @@
-/// Microphone, talk-key hook, clipboard, paste, and start at sign-in. Windows uses WASAPI; Mac uses AVFoundation.
+/// Microphone, talk-key hook, tray icon, cues, clipboard, paste, and start at sign-in. Windows uses
+/// WASAPI; Mac uses AVFoundation.
 namespace mochi
 
 pub shareable extern service HostIo {
@@ -20,9 +21,16 @@ pub shareable extern service HostIo {
     priv fn ms_exe_path(mut dst: [u8]) -> u64 = "ms_exe_path";
     priv fn ms_autostart(on: i32, path: [u8]) -> i32 = "ms_autostart";
     priv fn ms_autostart_on() -> i32 = "ms_autostart_on";
+    priv fn ms_autostart_upgrade(path: [u8]) -> i32 = "ms_autostart_upgrade";
     priv fn ms_open_folder(path: [u8]) -> i32 = "ms_open_folder";
     priv fn ms_open_settings(which: i32) -> i32 = "ms_open_settings";
     priv fn tb_mic_denied() -> i32 = "tb_mic_denied";
+    priv fn ms_hook_lock() -> i32 = "ms_hook_lock";
+    priv fn ms_tray_start() -> i32 = "ms_tray_start";
+    priv fn ms_tray_stop() -> i32 = "ms_tray_stop";
+    priv fn ms_tray_state(bar_hidden: i32) -> i32 = "ms_tray_state";
+    priv fn ms_tray_menu() -> i32 = "ms_tray_menu";
+    priv fn ms_cue(kind: i32) -> i32 = "ms_cue";
 }
 
 pub struct HostError { pub message: str }
@@ -73,6 +81,24 @@ pub fn hook_config(preset: u64) needs { HostIo } { let _ = HostIo.ms_hook_config
 /// Ends a running session from the app side (hands-free limit or a stop click).
 pub fn hook_reset() needs { HostIo } { let _ = HostIo.ms_hook_reset() }
 
+/// A hands-free session the app started (a click on the bar), so the keys can stop or cancel it.
+pub fn hook_lock() needs { HostIo } { let _ = HostIo.ms_hook_lock() }
+
+/// The tray icon (Windows) or menu bar item (Mac): Open Mochi, Copy last transcript, hide the bar, Quit.
+/// Its picks arrive through `hook_poll` as codes 9 (open), 7 (copy last), 11 (bar) and 10 (quit).
+pub fn tray_start() needs { HostIo } { let _ = HostIo.ms_tray_start() }
+
+pub fn tray_stop() needs { HostIo } { let _ = HostIo.ms_tray_stop() }
+
+/// The tray menu at the pointer (a right-click on the bar).
+pub fn tray_menu() needs { HostIo } { let _ = HostIo.ms_tray_menu() }
+
+/// Tells the tray whether the bar is hidden, so its menu offers "Show" or "Hide".
+pub fn tray_state(bar_hidden: bool) needs { HostIo } { let _ = HostIo.ms_tray_state(if bar_hidden { 1i32 } else { 0i32 }) }
+
+/// A soft tone: rising when the microphone is live, falling when listening stops.
+pub fn play_cue(start: bool) needs { HostIo } { let _ = HostIo.ms_cue(if start { 0i32 } else { 1i32 }) }
+
 /// Full path of the running executable, or "" when the platform will not say.
 pub fn exe_path() -> str needs { HostIo } {
     let raw: Vec<u8> = Vec.filled(4096, 0u8)
@@ -89,6 +115,13 @@ pub fn autostart_set(on: bool) -> () needs { HostIo } fails { HostError } {
 }
 
 pub fn autostart_on() -> bool needs { HostIo } { HostIo.ms_autostart_on() == 1 }
+
+/// Adds --background to a sign-in entry written by an older Mochi, if that entry starts this
+/// same program; entries for another copy stay as they are.
+pub fn autostart_upgrade() needs { HostIo } {
+    let path = exe_path()
+    if path.len() > 0 { let _ = HostIo.ms_autostart_upgrade(std.bytes.of_str(path).view_of()) }
+}
 
 pub fn hook_start() -> () needs { HostIo } fails { HostError } {
     if HostIo.ms_hook_start() != 0 { fail HostError { message: "cannot install the hold-to-talk hook" } }

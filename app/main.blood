@@ -1,7 +1,7 @@
 namespace mochi
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
+    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi --background            the bar and tray icon only, no window (how it starts at sign-in)\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
     2
 }
 
@@ -146,7 +146,7 @@ priv fn first_code(pack: str) -> str {
 }
 
 priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, ui.WindowHost, HostIo } fails { FetchError, HostError, std.sys.IoError } {
-    if a.len() == 0 { return run_app() }
+    if a.len() == 0 { return run_app(false) }
     match a[0] {
         "catalog" => cmd_catalog()?
         "status" => cmd_status()?
@@ -155,7 +155,8 @@ priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, s
             if a.len() < 2 { return usage() }
             cmd_fetch(a)?
         }
-        "setup" | "hub" | "dictate" => run_app()
+        "setup" | "hub" | "dictate" => run_app(false)
+        "--background" => run_app(true)
         "try" => {
             if a.len() < 2 { return usage() }
             cmd_try(a[1])?

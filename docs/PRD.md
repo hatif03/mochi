@@ -70,6 +70,8 @@ hold hotkey -> capture 16 kHz mono -> VAD -> TinyASR (selected language)
 
 Push-to-talk is the default. Hands-free is a second shortcut. Escape cancels. Paste-last-transcript is available from the tray.
 
+The keys match Wispr Flow's defaults so people can switch without relearning: Caps Lock (Windows) or fn (Mac) to talk, Ctrl + Win + Space or fn + Space for hands-free, a double tap of the talk key or a click on the bar for hands-free too, Alt + Shift + Z or Control + Command + V to paste the last one again. Mochi is always on like Flow: a resting bar at the bottom of the screen, a tray or menu bar icon with Open, Copy last transcript, Hide the bar for 1 hour and Quit, a window that only hides when closed, and a start at sign-in with no window.
+
 Partial text may show in the Mochi overlay while speaking. The focused app receives the finished rewrite on release, matching Flow's paste-on-release habit, with an option to insert live commits later.
 
 ## 7. Features
@@ -203,7 +205,6 @@ Track in [METRICS.md](METRICS.md).
 
 ## 15. Open decisions
 
-- Exact Windows hotkey default (Ctrl+Win vs a user-chosen chord)
 - Whether v1 rewrite includes a local LLM or ships rules-only
 - GPU API on Windows: DirectCompute/HLSL vs Vulkan compute
 - App license (engine pieces are Apache-2.0; confirm before first public release)

@@ -86,12 +86,17 @@ On disk: the app and the engine take 6.6 MB, each language pack 36 to 48 MB, sha
 
 | Action | Windows | Mac |
 | --- | --- | --- |
-| Dictate (hold, let go to paste) | `Ctrl` + `Win` | `Control` + `Option` |
-| Hands-free (the talk key again stops) | `Ctrl` + `Win` + `Space` | `Control` + `Option` + `Space` |
+| Dictate (hold, let go to paste) | `Caps Lock` | `fn` |
+| Hands-free (press again to stop) | `Ctrl` + `Win` + `Space` | `fn` + `Space` |
+| Hands-free, another way | double-tap the talk key, or click the Mochi bar | the same |
 | Cancel while listening | `Esc` | `Esc` |
 | Paste the last dictation again | `Alt` + `Shift` + `Z` | `Control` + `Command` + `V` |
 | Copy the last dictation | `Alt` + `Shift` + `X` | `Control` + `Command` + `C` |
-| One-key talk presets | Right `Ctrl`, `Caps Lock` | `fn`, Right `Command` |
+| Other talk keys (Settings) | `Ctrl` + `Win`, Right `Ctrl` | `Control` + `Option`, Right `Command` |
+
+These are Wispr Flow's defaults, so switching needs no relearning. Installs that finished setup on an older Mochi keep the key they had.
+
+**Always on.** Like Wispr Flow, Mochi stays out of the way but never goes away. A small bar rests at the bottom of the screen: point at it to see the key, click it to dictate hands-free, right-click it for the menu. The tray icon (the menu bar on a Mac) opens Mochi, copies the last transcript, hides the bar for an hour or quits. Closing the window only hides it, and at sign-in Mochi starts with just the bar and the icon. A soft tone marks when listening starts and stops. The bar, the tone and starting at sign-in can each be turned off in Settings.
 
 ## Privacy
 

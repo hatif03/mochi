@@ -136,4 +136,9 @@ pub fn bar_style() -> ui.Style {
     ui.Style.plain().with_bg(ink()).with_color(rice()).with_radius(22.0).with_pad_xy(14.0, 6.0)
 }
 
+/// The bar at rest: a small dark pill with a light rim.
+pub fn bar_rest_style() -> ui.Style {
+    ui.Style.plain().with_bg(ink()).with_radius(8.0).with_border(1.0, ui.Color.srgb(251u8, 247u8, 240u8, 0.45)).with_pad_xy(11.0, 3.0)
+}
+
 pub fn bar_text_style() -> ui.Style { ui.Style.plain().with_color(rice()).with_font(ui.Font.sized(13.0, ui.FACE_MEDIUM)) }

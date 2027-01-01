@@ -1,4 +1,4 @@
-// macOS talk keys, hands-free, paste-last hotkeys, clipboard paste, start at login.
+// macOS talk keys, hands-free, paste-last hotkeys, menu bar item, cues, clipboard paste, start at login.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
@@ -9,6 +9,7 @@
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <os/lock.h>
+#include <time.h>
 
 static CFMachPortRef tb_tap;
 static CFRunLoopSourceRef tb_tap_src;
@@ -19,12 +20,15 @@ static volatile int tb_active;    // a dictation session is running
 static int tb_locked;             // hands-free: keep listening after the keys are released
 static int tb_combo;
 static int tb_fn;
-static int tb_eat_space, tb_eat_v, tb_eat_c;
+static int tb_eat_space, tb_eat_v, tb_eat_c, tb_eat_esc;
+static uint64_t tb_down_at;       // ms when the talk keys last went down
+static int tb_tapped;             // ... and were let go again within 300 ms
 
 #define TB_RCMD 0x00000010ULL     // NX_DEVICERCMDKEYMASK
 
 // Poll codes: 1 start, 2 end, 3 cancel (Esc), 4 still listening, 5 paste last, 6 hands-free on,
-// 7 copy last, 8 quiet cancel (another shortcut was pressed with the talk keys).
+// 7 copy last, 8 quiet cancel (another shortcut was pressed with the talk keys), 9 open Mochi,
+// 10 quit, 11 hide or show the bar (the last three from the menu bar item).
 static os_unfair_lock tb_q_lock = OS_UNFAIR_LOCK_INIT;
 static int32_t tb_q[32];
 static int tb_q_head, tb_q_len;
@@ -50,6 +54,8 @@ static int32_t tb_q_pop(void) {
     return ev;
 }
 
+static uint64_t tb_now_ms(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000ULL; }
+
 static int tb_combo_now(CGEventFlags f) {
     switch (tb_preset) {
     case 1: return tb_fn;
@@ -69,10 +75,16 @@ static CGEventRef tb_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef 
     int combo = tb_combo_now(flags);
     if (combo && !tb_combo) {
         tb_combo = 1;
-        if (!tb_active) { tb_active = 1; tb_locked = 0; tb_q_push(1); }
+        uint64_t now = tb_now_ms();
+        // A second press within half a second of a short tap starts hands-free, as in Wispr Flow.
+        int twice = tb_tapped && now - tb_down_at < 500;
+        tb_down_at = now;
+        tb_tapped = 0;
+        if (!tb_active) { tb_active = 1; tb_locked = twice; tb_q_push(1); if (twice) tb_q_push(6); }
         else if (tb_locked) { tb_active = 0; tb_locked = 0; tb_q_push(2); }
     } else if (!combo && tb_combo) {
         tb_combo = 0;
+        tb_tapped = tb_now_ms() - tb_down_at < 300;
         if (tb_active && !tb_locked) { tb_active = 0; tb_q_push(2); }
     }
     if (type != kCGEventKeyDown && type != kCGEventKeyUp) return event;
@@ -84,7 +96,9 @@ static CGEventRef tb_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef 
         if (down && tb_combo && tb_active && !tb_locked) { tb_locked = 1; tb_eat_space = 1; tb_q_push(6); eat = 1; }
         else if (tb_eat_space) { eat = 1; if (!down) tb_eat_space = 0; }
     } else if (key == kVK_Escape) {
-        if (down && tb_active) { tb_active = 0; tb_locked = 0; tb_q_push(3); }
+        // Esc that cancels a dictation is Mochi's: the app under it never sees that press.
+        if (down && tb_active) { tb_active = 0; tb_locked = 0; tb_q_push(3); tb_eat_esc = 1; }
+        if (tb_eat_esc) { eat = 1; if (!down) tb_eat_esc = 0; }
     } else if (key == kVK_ANSI_V && (ctrl_cmd || tb_eat_v)) {
         if (down && !tb_eat_v) { tb_eat_v = 1; tb_q_push(5); }
         eat = 1;
@@ -104,7 +118,9 @@ int32_t ms_hook_start(void) {
     if (tb_tap) return 0;
     tb_active = 0;
     tb_locked = tb_combo = tb_fn = 0;
-    tb_eat_space = tb_eat_v = tb_eat_c = 0;
+    tb_eat_space = tb_eat_v = tb_eat_c = tb_eat_esc = 0;
+    tb_tapped = 0;
+    tb_down_at = 0;
     tb_q_head = tb_q_len = 0;
     CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp);
     // An active tap can swallow the hands-free Space; it needs Accessibility. Fall back to listening.
@@ -142,6 +158,94 @@ int32_t ms_hook_reset(void) {
     return 0;
 }
 
+// A hands-free session the app started (a click on the bar): the talk keys stop it and Esc
+// cancels it, as if it had been started from the keyboard.
+int32_t ms_hook_lock(void) {
+    tb_active = 1;
+    tb_locked = 1;
+    return 0;
+}
+
+// ---- menu bar item --------------------------------------------------------------------------
+// Created on the main thread (the app's loop runs there). Menu picks become poll codes.
+
+@interface TBTrayTarget : NSObject
+@end
+
+@implementation TBTrayTarget
+- (void)open:(id)sender { (void)sender; [NSApp activateIgnoringOtherApps:YES]; tb_q_push(9); }
+- (void)copyLast:(id)sender { (void)sender; tb_q_push(7); }
+- (void)bar:(id)sender { (void)sender; tb_q_push(11); }
+- (void)quit:(id)sender { (void)sender; tb_q_push(10); }
+@end
+
+static NSStatusItem *tb_item;
+static TBTrayTarget *tb_target;
+static NSMenuItem *tb_bar_item;
+
+static NSMenuItem *tb_menu_add(NSMenu *m, NSString *title, SEL action) {
+    NSMenuItem *it = [m addItemWithTitle:title action:action keyEquivalent:@""];
+    it.target = tb_target;
+    return it;
+}
+
+int32_t ms_tray_start(void) {
+    @autoreleasepool {
+        if (tb_item) return 0;
+        tb_target = [TBTrayTarget new];
+        tb_item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
+        if (!tb_item) return -1;
+        NSImage *img = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"Mochi"];
+        if (img) { img.template = YES; tb_item.button.image = img; } else { tb_item.button.title = @"Mochi"; }
+        NSMenu *m = [NSMenu new];
+        tb_menu_add(m, @"Open Mochi", @selector(open:));
+        tb_menu_add(m, @"Copy Last Transcript", @selector(copyLast:));
+        [m addItem:[NSMenuItem separatorItem]];
+        tb_bar_item = tb_menu_add(m, @"Hide the Mochi Bar for 1 Hour", @selector(bar:));
+        [m addItem:[NSMenuItem separatorItem]];
+        tb_menu_add(m, @"Quit Mochi", @selector(quit:));
+        tb_item.menu = m;
+        return 0;
+    }
+}
+
+int32_t ms_tray_stop(void) {
+    @autoreleasepool {
+        if (tb_item) [[NSStatusBar systemStatusBar] removeStatusItem:tb_item];
+        tb_item = nil;
+        tb_bar_item = nil;
+        return 0;
+    }
+}
+
+// The same menu at the pointer: a right-click on the bar.
+int32_t ms_tray_menu(void) {
+    @autoreleasepool {
+        if (!tb_item) return -1;
+        [tb_item.menu popUpMenuPositioningItem:nil atLocation:[NSEvent mouseLocation] inView:nil];
+        return 0;
+    }
+}
+
+// Whether the bar is hidden right now, so the menu can offer the opposite.
+int32_t ms_tray_state(int32_t bar_hidden) {
+    @autoreleasepool {
+        if (tb_bar_item) tb_bar_item.title = bar_hidden ? @"Show the Mochi Bar" : @"Hide the Mochi Bar for 1 Hour";
+        return 0;
+    }
+}
+
+// kind 0: listening started, 1: stopped. System sounds, quiet.
+int32_t ms_cue(int32_t kind) {
+    @autoreleasepool {
+        NSSound *snd = [NSSound soundNamed:(kind == 0 ? @"Tink" : @"Pop")];
+        if (!snd) return -1;
+        [snd stop];
+        snd.volume = 0.35f;
+        return [snd play] ? 0 : -1;
+    }
+}
+
 int32_t ms_hook_poll(void) {
     int32_t ev = tb_q_pop();
     if (ev) return ev;
@@ -164,7 +268,8 @@ static NSString *tb_agent_path(void) {
     return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/dev.mochi.app.plist"];
 }
 
-// Start at login with a per-user LaunchAgent.
+// Start at login with a per-user LaunchAgent, with --background: the bar and the menu bar item come
+// up, the window does not.
 int32_t ms_autostart(int32_t on, const uint8_t *path, size_t n) {
     @autoreleasepool {
         NSString *plist = tb_agent_path();
@@ -174,9 +279,22 @@ int32_t ms_autostart(int32_t on, const uint8_t *path, size_t n) {
         }
         NSString *exe = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
         if (!exe) return -1;
-        NSDictionary *d = @{ @"Label": @"dev.mochi.app", @"ProgramArguments": @[exe], @"RunAtLoad": @YES };
+        NSDictionary *d = @{ @"Label": @"dev.mochi.app", @"ProgramArguments": @[exe, @"--background"], @"RunAtLoad": @YES };
         [[NSFileManager defaultManager] createDirectoryAtPath:[plist stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
         return [d writeToFile:plist atomically:YES] ? 0 : -1;
+    }
+}
+
+// Agents from before --background open the window at log-in. Rewrite only an agent in that old
+// form that starts this very program: another copy's agent is left alone.
+int32_t ms_autostart_upgrade(const uint8_t *path, size_t n) {
+    @autoreleasepool {
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:tb_agent_path()];
+        NSString *exe = [[NSString alloc] initWithBytes:path length:n encoding:NSUTF8StringEncoding];
+        if (!d || !exe) return 0;
+        NSArray *args = d[@"ProgramArguments"];
+        if (![args isKindOfClass:[NSArray class]] || args.count != 1 || ![args[0] isEqual:exe]) return 0;
+        return ms_autostart(1, path, n);
     }
 }
 
