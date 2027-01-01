@@ -1,9 +1,0 @@
-.venv/
-upstream/
-work/
-__pycache__/
-*.pyc
-*.safetensors
-*.tzf
-*.tzf.gz
-.DS_Store

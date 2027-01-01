@@ -1,6 +1,6 @@
 # Starting Blood port study
 
-Date: 2027-01-01. Frozen snapshot: `third_party/tinyasr.blood/`. Shipping engine: `engine/`.
+Date: 2027-01-01. Shipping engine: `engine/`. The frozen snapshot this study describes was `third_party/tinyasr.blood/`; it is no longer in the tree, and git history keeps it (`git show 30e400e:third_party/tinyasr.blood/README.md`).
 
 Starting Blood port referenced from [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood) by Mahimai Raja.
 
