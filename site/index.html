@@ -99,22 +99,22 @@
 
 <section id="numbers" class="band">
   <h2>Measured, with the machine named.</h2>
-  <p class="sub">Time to turn a 4 to 7 second clip into text with the engine already loaded. One mid-range laptop you can buy (HP Laptop 14s, Intel Core i5-1235U, 16 GB, Windows 11, CPU only, two runs of <code>scripts/bench.py</code>), next to GitHub's shared test machines. Every clip matched the reference transcript.</p>
+  <p class="sub">Time to turn a 4 to 7 second clip into text with the engine already loaded. One mid-range laptop you can buy (HP Laptop 14s, Intel Core i5-1235U, 16 GB, Windows 11, CPU only, three runs of <code>scripts/bench.py</code>), next to GitHub's shared test machines. Every clip matched the reference transcript.</p>
   <div class="table">
     <table>
       <thead><tr><th>Language</th><th>Clip</th><th>Laptop, i5-1235U</th><th>Windows VM, EPYC</th><th>Mac VM, M1 + Metal</th></tr></thead>
       <tbody>
-        <tr><td>English</td><td>5.4 s</td><td>0.98 to 1.11 s</td><td>0.65 s</td><td>0.32 s</td></tr>
-        <tr><td>Russian</td><td>5.6 s</td><td>1.03 to 1.08 s</td><td>0.71 s</td><td>0.48 s</td></tr>
-        <tr><td>Hindi</td><td>7.0 s</td><td>1.42 to 1.44 s</td><td>1.14 s</td><td>0.52 s</td></tr>
-        <tr><td>Urdu</td><td>4.1 s</td><td>1.28 to 1.44 s</td><td>0.73 s</td><td>0.41 s</td></tr>
-        <tr><td>Chinese (Simplified)</td><td>4.4 s</td><td>1.51 to 1.81 s</td><td>0.87 s</td><td>0.54 s</td></tr>
-        <tr><td>Japanese</td><td>5.6 s</td><td>1.75 to 1.88 s</td><td>1.28 s</td><td>2.20 to 2.61 s*</td></tr>
+        <tr><td>English</td><td>5.4 s</td><td>0.38 to 0.77 s</td><td>0.41 s</td><td>0.20 s</td></tr>
+        <tr><td>Russian</td><td>5.6 s</td><td>0.43 to 0.79 s</td><td>0.42 s</td><td>0.20 s</td></tr>
+        <tr><td>Hindi</td><td>7.0 s</td><td>0.57 to 1.04 s</td><td>0.66 s</td><td>0.29 s</td></tr>
+        <tr><td>Urdu</td><td>4.1 s</td><td>0.54 to 0.69 s</td><td>0.44 s</td><td>0.22 s</td></tr>
+        <tr><td>Chinese (Simplified)</td><td>4.4 s</td><td>0.60 to 0.87 s</td><td>0.49 s</td><td>0.27 s</td></tr>
+        <tr><td>Japanese</td><td>5.6 s</td><td>0.89 to 1.24 s</td><td>0.81 s</td><td>1.45 s*</td></tr>
       </tbody>
     </table>
   </div>
   <div class="facts">
-    <p><b>292 to 359 MB</b><span>memory for the speech engine with one language loaded (Windows)</span></p>
+    <p><b>117 to 157 MB</b><span>memory for the speech engine with one language loaded (Windows)</span></p>
     <p><b>6.6 MB</b><span>for the app and the engine on disk</span></p>
     <p><b>36 to 48 MB</b><span>per language pack, plus 7 MB of shared helpers</span></p>
   </div>

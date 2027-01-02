@@ -334,6 +334,7 @@ priv fn cmd_transcribe_vad(a: [str], vad_path: str, timing: bool, lang: str, for
         if m.zip is .Some(zm) { g = .Some(GEnc.upload_b(mut d, zm, 3200, 1)?) }
         if !cpu_dec { gd = .Some(GDec.upload(mut d, r)?) }
     }
+    r.drop_upload_copies()
     let t1 = std.perf.now_ns()
     let x = read_wav(std.sys.Fs.read(a[2])?)?
     let rem = x.len() % FR
@@ -440,6 +441,7 @@ priv fn load_engine(model: str, vadp: str, lang: str, force_cpu: bool) -> (Engin
         if m.zip is .Some(zm) { g = .Some(GEnc.upload_b(mut d, zm, 3200, 1)?) }
         if !cpu_dec { gd = .Some(GDec.upload(mut d, r)?) }
     }
+    r.drop_upload_copies()
     let device = if cpu { "cpu" } else if cpu_dec { "gpu-encoder+cpu-decoder" } else { "gpu" }
     let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: VadStream.new(0, on, off), cpu: cpu, cpu_dec: cpu_dec, enc: m, lang: li, has_eou: has }
     (e, d, pieces, langs, on, off, device)
@@ -757,6 +759,7 @@ priv fn cmd_transcribe(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, 
     let cpu = cpu0 || m.is_zap()
     let cpu_dec = cpu || !r.gpu_ready()
     let gd: Option<GDec> = if cpu_dec { .None } else { .Some(GDec.upload(mut d, r)?) }
+    r.drop_upload_copies()
     let t1 = std.perf.now_ns()
     let x = read_wav(std.sys.Fs.read(a[2])?)?
     let fb = Fbank.new()
@@ -930,6 +933,7 @@ priv fn cmd_live(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.sy
         if m.zip is .Some(zm) { g = .Some(GEnc.upload_b(mut d, zm, 3200, 1)?) }
         if !cpu_dec { gd = .Some(GDec.upload(mut d, r)?) }
     }
+    r.drop_upload_copies()
     let e = Engine { g: g, gd: gd, r: r, h: h, fb: Fbank.new(), encodes: 0, enc_ns: 0, fb_ns: 0, sub_ns: 0, vad_ns: 0, dec_ns: 0, head_ns: 0, guess_ns: 0, vad: vad, vs: VadStream.new(0, on, off), cpu: cpu, cpu_dec: cpu_dec, enc: m, lang: li, has_eou: has }
     let s = Live.new(move e, move pieces, 4, !zero)
     let tty = !events && std.sys.Stdio.is_tty(2i32)

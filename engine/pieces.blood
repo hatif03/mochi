@@ -206,7 +206,7 @@ pub fn Engine.eou(mut e: Engine, mut d: Dev, x: [f32], rec: [f32]) -> f32 needs 
     e.head_on(mut d, enc, te)?
 }
 
-pub fn Engine.search(mut e: Engine, mut d: Dev, enc: [f32], te: u64, beam: u64) -> Vec<u64> needs { GpuSys } fails { GpuError } {
+pub fn Engine.search(mut e: Engine, mut d: Dev, enc: [f32], te: u64, beam: u64) -> Vec<u64> needs { GpuSys, std.tasks.Tasks } fails { GpuError } {
     if te == 0 { return [] }
     let t0 = std.perf.now_ns()
     let r: Vec<u64> = []
@@ -370,7 +370,7 @@ priv fn scan(mut e: Engine, mut d: Dev, pieces: [str], x: [f32], mut cur: Cursor
 }
 
 /// Beam search for the pieces not decoded yet, together in one dispatch.
-priv fn decode_recs(mut e: Engine, mut d: Dev, pieces: [str], mut done: Vec<Rec>, beam: u64) needs { GpuSys } fails { GpuError } {
+priv fn decode_recs(mut e: Engine, mut d: Dev, pieces: [str], mut done: Vec<Rec>, beam: u64) needs { GpuSys, std.tasks.Tasks } fails { GpuError } {
     let encs: Vec<f32> = []
     let frames: Vec<u64> = []
     let which: Vec<u64> = []

@@ -87,6 +87,7 @@ jobs:
           blood --version
           cd engine
           blood check
+          blood test
           blood build --release -o mochi-engine
           cd ..\app
           blood check

@@ -24,13 +24,13 @@ Mochi app (Blood, ui)                                   mochi-engine serve (Bloo
 
 | Machine | Clip | Total | Encoder | Decoder | Source |
 | --- | --- | ---: | ---: | ---: | --- |
-| Laptop, CPU | en 5.4 s | 976–1105 ms | 679–720 | 255–314 | L71, L72 |
-| Windows VM, CPU | en 5.4 s | 651 ms | 524 | 109 | V1 |
-| Mac VM, Metal encoder | en 5.4 s | 318 ms | 43 | 238 | V3 |
-| Mac VM, `--cpu` | en 5.4 s | 1253 ms | 989 | 256 | V4 |
-| Laptop, CPU | ja 5.6 s | 1753–1876 ms | 1327–1413 | 428–447 | L71, L72 |
+| Laptop, CPU | en 5.4 s | 378–771 ms | 265–534 | 83–174 | L112 |
+| Windows VM, CPU | en 5.4 s | 414 ms | 354 | 42 | V9 |
+| Mac VM, Metal encoder | en 5.4 s | 202 ms | 48 | 115 | V12 |
+| Mac VM, `--cpu` | en 5.4 s | 639 ms | 526 | 85 | V13 |
+| Laptop, CPU | ja 5.6 s | 886–1236 ms | 714–1017 | 157–207 | L112 |
 
-On Windows the CPU encoder is 49–88% of each clip. On a Mac, Metal takes the encoder down 23–47×, and the CPU decoder becomes the bottleneck. Memory is the other cost: the engine peaks at 292–359 MB on Windows (L73) for packs that are 36–48 MB on disk. INT4/INT8 weights are expanded to f32 when a pack loads.
+On Windows the CPU encoder is 58–86% of each clip (L112). On a Mac, Metal takes the encoder down 11–27× (V12, V13), and the CPU decoder becomes the bottleneck. Memory was the other cost: the engine peaked at 292–359 MB on Windows (L73) for packs that are 36–48 MB on disk, because INT4/INT8 weights were widened to f32 when a pack loaded. The big matrices now stay int8, and the peak is 117–157 MB (L112).
 
 ## The plan, in order
 
@@ -38,12 +38,12 @@ Each item says what to change, why (with evidence), and how we will know it work
 
 ### P0: speed you can feel, memory, reliability
 
-1. **Stream audio into the engine while the key is held.** Today the app waits for release, writes a WAV, and only then does the engine start VAD and encoding, so the whole clip is processed after you let go. That wait grows faster than the speech: 1.3 s after a 5 s sentence, 7.0 s after a 22 s paragraph on the laptop (L88), and a scripted 10.6 s dictation pasted 3.5 s after release (L91). The engine already has a live session (`engine/live.blood`: 40 ms frames, a re-decode every 0.32 s). Send PCM frames over the pipe during the hold and finalize on release. Release-to-text should shrink toward the final decode, and no audio file is written. Measure: live release-to-paste on 10 real dictations per machine (the app already records `e2e_ms` for each one).
+1. **Stream audio into the engine while the key is held.** Done: the app sends the held key's audio in 500 ms pieces (`A` in the serve protocol), the engine decodes each piece as soon as VAD closes it, and the text after release equals a file pass (L92, L94). On a 60.3 s clip cut mid-word, the text was ready 383–625 ms after the end instead of 16.6–20.9 s (L93, a simulation from a file). Still open: speech with no pause in it stays one piece and is decoded after release (L105: 0 of 1 pieces early). Measure: live release-to-paste (item 2).
 2. **Measure release-to-paste with a human.** Scripted runs give 1987 ms for 7.7 s of speech and 3.5 s for 10.6 s (L90, L91), but the hook ignores injected keys in the shipping build, so the live number needs real presses: 10 dictations on the laptop, and on a real Mac when one is available. Record the Home median. Until then, do not claim a release-to-paste number (README rule).
-3. **Keep weights quantized in memory.** Dequantize inside the dot kernels instead of at load (f32 accumulate over INT8 with AVX2; INT8×INT8 with AVX-VNNI, which the i5-1235U has). Expected: engine memory falls from 292–359 MB toward the on-disk size, and matmuls get faster because they are bandwidth-bound (unmeasured). Target G3: under 200 MiB with one pack loaded.
-4. **Decoder speed (now the Mac bottleneck).** 238–763 ms on the Mac VM (V3). Options in order of cost: SIMD in the joiner and prediction network (the same `dot8` change took the English clip from 3.7 s to 1.6 s, L69); caching prediction-network outputs per token; measuring greedy against beam-4 for accuracy; a Metal decoder (ARCHITECTURE lists the missing LSTM, `lang_dec` and TDT pieces).
+3. **Keep weights quantized in memory.** Done for the encoder's matrices and the decoder's token embedding (L108–L113): they stay int8 codes, and each matmul tile turns its weight rows back into the exact f32 values once, so the output is byte-identical (L108). The engine's peak fell from 292–359 MB to 117–157 MB (L112), and the encoder got faster, not slower (L111). Left: the joiner's output matrix is still f32 (29 MB for `zh`), and INT8×INT8 with AVX-VNNI would be faster again but changes the numbers slightly (unmeasured). G3 counts the app too (about 130–151 MB on its own, L64, L87), so it is not met yet.
+4. **Decoder speed (now the Mac bottleneck).** 115–227 ms on the Mac VM (V12; 238–763 ms in V3). Done so far: the joiner and prediction network use the SIMD `dot8` of L69, one prediction-network step per token history (L101), and a TDT joiner that scores every kept hypothesis at once with the vocabulary split over all cores (`zh` decoder 686–787 → 216–298 ms, `ja` 509–511 → 157–207 ms, L112). Next: measure greedy against beam-4 for accuracy; a Metal decoder (ARCHITECTURE lists the missing LSTM, `lang_dec` and TDT pieces).
 5. **Find the voice-dependent encoder cost.** The same sentence takes 4.0 s in the encoder in one text-to-speech voice and 1.7 s in another, at about the same length, and dither doesn't change it (L89). Until that's understood, don't quote a per-second cost from one clip.
-6. **Metal for Zapformer packs.** Japanese runs on the CPU even on a Mac (V5: 1.9–3.2 s against about 0.3–0.8 s for Metal packs). Port `zapformer.blood` to Metal kernels next to the Zipformer2 ones.
+6. **Metal for Zapformer packs.** Japanese runs on the CPU even on a Mac (V13: 1.3–1.6 s against 0.2–0.3 s for Metal packs, V12). Port `zapformer.blood` to Metal kernels next to the Zipformer2 ones.
 7. **Windows GPU.** Iris Xe and discrete GPUs sit idle. Port the Metal encoder kernels to D3D12 compute or Vulkan (`abi` can emit HLSL headers from Blood structs), with `--cpu` kept as the numeric check (max abs diff under 0.01). Measure on the laptop's Iris Xe and on one discrete GPU.
 8. **Idle CPU to near zero.** The adaptive tick took idle from 8.9% to 4.1% of one core (L85, L86). The remaining cost is polling: wake the ui loop from the hook thread (`Shell.fd` on a socket pair, or an event the Windows host can wait on) and drop the idle timer to about 1 s. Target: under 0.5%.
 9. **Downloads that survive a dropped connection.** Chunks are 4 MiB ranges but are held in memory until the end. Write them to `NAME.part`, resume from the file size, and check the SHA-256 that Hugging Face publishes for each LFS file before the pack goes live.

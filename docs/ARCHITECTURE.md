@@ -48,7 +48,7 @@ Mochi engine in `engine/`:
 
 | Module | Role |
 | --- | --- |
-| `tzf.blood` | Read TZF1–TZF7 packs; INT4/INT8 dequantized to f32 on load |
+| `tzf.blood` | Read TZF1–TZF7 packs; INT4/INT8 weights stay codes until taken: encoder matrices and the decoder embedding stay int8 in memory, the rest become f32 |
 | `fbank.blood` | 80-bin features |
 | `vad.blood` | Silero VAD, 512-sample chunks |
 | `encoder.blood` | CPU Zipformer2, language vector added to encoder frames |

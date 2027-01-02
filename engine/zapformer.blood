@@ -68,7 +68,7 @@ priv fn zap_lin(mut t: Tzf, k: str, bias: bool) -> Linear fails { TzfError } {
     if n_out == 0 { fail TzfError { message: "model file: $k.weight is empty" } }
     let n_in = w.data.len() / n_out
     let b: Vec<f32> = if bias { t.take("$k.bias")?.data } else { [] }
-    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in }
+    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: [], qs: [] }
 }
 
 priv fn zap_vec(mut t: Tzf, k: str) -> Vec<f32> fails { TzfError } { t.take(k)?.data }
@@ -286,7 +286,7 @@ priv fn ZapFfn.forward(f: ZapFfn, x: [f32], t: u64) -> Vec<f32> needs { std.task
 }
 
 priv fn zap_ffn_of(mut t: Tzf, p: str) -> ZapFfn fails { TzfError } {
-    ZapFfn { inp: zap_lin(mut t, "$p.in_proj", true)?, out: zap_lin(mut t, "$p.out_proj", true)? }
+    ZapFfn { inp: qlin(mut t, "$p.in_proj", true)?, out: qlin(mut t, "$p.out_proj", true)? }
 }
 
 pub struct ZapConv {
@@ -345,10 +345,10 @@ priv fn ZapConv.forward(c: ZapConv, x: [f32], t: u64) -> Vec<f32> needs { std.ta
 
 priv fn zap_conv_of(mut t: Tzf, p: str, dim: u64, kernel: u64) -> ZapConv fails { TzfError } {
     ZapConv {
-        inp: zap_lin(mut t, "$p.in_proj", true)?,
+        inp: qlin(mut t, "$p.in_proj", true)?,
         dw_w: zap_vec_n(mut t, "$p.depthwise_conv.weight", dim * kernel)?,
         wm_w: zap_vec_n(mut t, "$p.weighted_mean.weights", dim)?,
-        out: zap_lin(mut t, "$p.out_proj", true)?,
+        out: qlin(mut t, "$p.out_proj", true)?,
         dim: dim,
         kernel: kernel,
     }
@@ -444,11 +444,11 @@ priv fn ZapAttn.forward(a: ZapAttn, x_qkp: [f32], x_vg: [f32], t: u64, dim: u64,
 priv fn zap_attn_of(mut t: Tzf, p: str, dim: u64, heads: u64, qd: u64, pd: u64, vd: u64) -> ZapAttn fails { TzfError } {
     ZapAttn {
         in_norm: zap_rms_of(mut t, "$p.in_norm")?,
-        qkp: zap_lin(mut t, "$p.qkp_in_proj", true)?,
+        qkp: qlin(mut t, "$p.qkp_in_proj", true)?,
         rel_w: zap_vec_n(mut t, "$p.rel_pos.weight", heads * pd * 2 * ZFREQ)?,
-        vg: zap_lin(mut t, "$p.vg_in_proj", true)?,
+        vg: qlin(mut t, "$p.vg_in_proj", true)?,
         wm_w: zap_vec_n(mut t, "$p.weighted_mean.weights", heads * vd)?,
-        out: zap_lin(mut t, "$p.out_proj", true)?,
+        out: qlin(mut t, "$p.out_proj", true)?,
         heads: heads,
         qd: qd,
         pd: pd,
@@ -590,8 +590,8 @@ pub fn ZapEncoder.load(mut t: Tzf) -> ZapEncoder fails { TzfError } {
         for r in 0u64..dim {
             for c in 0u64..full_dim { pwt[c * dim + r] = pw.data[r * full_dim + c] }
         }
-        let proj = Linear { w: pw.data, b: [], n_out: dim, n_in: full_dim }
-        let proj_t = Linear { w: pwt, b: [], n_out: full_dim, n_in: dim }
+        let proj = Linear { w: pw.data, b: [], n_out: dim, n_in: full_dim, q: [], qs: [] }
+        let proj_t = Linear { w: pwt, b: [], n_out: full_dim, n_in: dim, q: [], qs: [] }
         let input_scale = zap_scalar(mut t, "$base.input_scale")?
         if !std.f32.is_finite(input_scale) { fail TzfError { message: "model file: $base.input_scale is not finite" } }
         let residual_scales = zap_vec_n(mut t, "$base.residual_scales", nl + 1)?
