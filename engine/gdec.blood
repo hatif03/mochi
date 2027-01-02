@@ -50,7 +50,7 @@ pub fn GDec.upload(mut d: Dev, r: Rnnt) -> GDec needs { GpuSys } fails { GpuErro
         jb: d.put(r.out.b)?,
         ids: d.put(u32s(r.ids))?,
         nv: r.ids.len(),
-        emb: d.put(r.emb)?,
+        emb: d.put(r.emb_dense())?,
         conv: d.put(r.conv)?,
         dw: d.put(pack8(r.dp_q))?,
         dws: d.put(r.dp_s)?,

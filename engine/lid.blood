@@ -103,7 +103,7 @@ priv fn lid_vec(mut r: LidRd, n: u64) -> Vec<f32> fails { LidError } { lid_mat(m
 priv fn lid_linear(mut r: LidRd, rows: u64, cols: u64, bias: bool) -> Linear fails { LidError } {
     let w = lid_mat(mut r, rows, cols)?
     let b: Vec<f32> = if bias { lid_vec(mut r, rows)? } else { [] }
-    Linear { w: w, b: b, n_out: rows, n_in: cols }
+    Linear { w: w, b: b, n_out: rows, n_in: cols, q: [], qs: [] }
 }
 
 priv fn lid_qkv(mut r: LidRd, d: u64, q_scale: f32) -> Linear fails { LidError } {
@@ -119,7 +119,7 @@ priv fn lid_qkv(mut r: LidRd, d: u64, q_scale: f32) -> Linear fails { LidError }
     let b: Vec<f32> = Vec.filled(3 * d, 0.0f32)
     for i in 0u64..d { b[i] = q_b[i] * q_scale }
     for i in 0u64..d { b[2 * d + i] = v_b[i] }
-    Linear { w: w, b: b, n_out: 3 * d, n_in: d }
+    Linear { w: w, b: b, n_out: 3 * d, n_in: d, q: [], qs: [] }
 }
 
 priv fn lid_gelu(x: f32) -> f32 {

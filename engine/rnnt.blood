@@ -2,23 +2,59 @@
 /// optional lang_dec, per-language joiner rows, greedy and beam search.
 namespace ta
 
-/// y = W x + b, W row-major [n_out][n_in].
-pub struct Linear { pub w: Vec<f32>, pub b: Vec<f32>, pub n_out: u64, pub n_in: u64 }
+/// y = W x + b, W row-major [n_out][n_in]: f32 in `w`, or, for an encoder matrix read with `Tzf.take_q`, `w`
+/// empty and the weights still integers in `q`, one f32 scale per QG of a row in `qs`. Those take a quarter
+/// of the memory, and `row_into` turns a row back into exactly the f32 values `w` would hold.
+pub struct Linear { pub w: Vec<f32>, pub b: Vec<f32>, pub n_out: u64, pub n_in: u64, pub q: Vec<i8>, pub qs: Vec<f32> }
 
 pub fn Linear.from(move w: Tensor, move b: Tensor) -> Linear {
     let n_out = w.dims[0]
     let n_in = w.data.len() / n_out
-    Linear { w: w.data, b: b.data, n_out: n_out, n_in: n_in }
+    Linear { w: w.data, b: b.data, n_out: n_out, n_in: n_in, q: [], qs: [] }
 }
 
 pub fn Linear.from_wb(move w: Vec<f32>, move b: Vec<f32>, n_out: u64, n_in: u64) -> Linear {
-    Linear { w: w, b: b, n_out: n_out, n_in: n_in }
+    Linear { w: w, b: b, n_out: n_out, n_in: n_in, q: [], qs: [] }
 }
 
+/// A weight matrix as `Tzf.take_q` left it: kept as integers when it is, else f32.
+pub fn Linear.from_q(move w: Tensor, move b: Vec<f32>) -> Linear {
+    let n_out = w.dims[0]
+    let n_in = if w.q.len() > 0 { w.q.len() / n_out } else { w.data.len() / n_out }
+    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: w.q, qs: w.qs }
+}
+
+/// Row `o` of a kept-integer matrix into `dst[at..at + n_in]`: each code times its group's scale, the value
+/// `Tzf.take` would have stored.
+pub fn Linear.row_into(l: Linear, o: u64, mut dst: Vec<f32>, at: u64) {
+    let base = o * l.n_in
+    let sb = base / QG
+    for i in 0u64..l.n_in { dst[at + i] = l.q[base + i].to_i64().to_f32() * l.qs[sb + i / QG] }
+}
+
+/// The weights as f32 rows (a new copy, for uploading to a device).
+pub fn Linear.dense(l: Linear) -> Vec<f32> {
+    if l.q.len() == 0 { return l.w.clone() }
+    let w: Vec<f32> = Vec.filled(l.n_out * l.n_in, 0.0)
+    for o in 0u64..l.n_out { l.row_into(o, mut w, o * l.n_in) }
+    w
+}
+
+/// W x + b for one vector, two outputs at a time (dot8x2: the same values as one dot8 each).
 pub fn Linear.apply(l: Linear, x: [f32]) -> Vec<f32> {
     let y: Vec<f32> = Vec.with_capacity(l.n_out)
-    for o in 0u64..l.n_out {
-        let a: f32 = if l.b.len() > 0 { l.b[o] } else { 0.0 }
+    let has_b = l.b.len() > 0
+    let o: u64 = 0
+    while o + 1 < l.n_out {
+        let (d0, d1) = dot8x2(l.w, o * l.n_in, (o + 1) * l.n_in, x, 0, l.n_in)
+        let a: f32 = if has_b { l.b[o] } else { 0.0 }
+        let a1: f32 = if has_b { l.b[o + 1] } else { 0.0 }
+        y.push(a + d0)
+        y.push(a1 + d1)
+        o += 2
+    }
+    if o < l.n_out {
+        let a: f32 = if has_b { l.b[o] } else { 0.0 }
         y.push(a + dot8(l.w, o * l.n_in, x, 0, l.n_in))
     }
     y
@@ -54,7 +90,11 @@ pub struct Rnnt {
     pub d: u64
     pub context: u64
     pub vocab: u64
+    /// The token embeddings, f32 rows; or empty, with the rows still int8 codes in `emb_q` and a scale a row in
+    /// `emb_s` when the file keeps them so (a quarter of the memory; `emb_at` gives the same values).
     pub emb: Vec<f32>
+    pub emb_q: Vec<u8>
+    pub emb_s: Vec<f32>
     pub conv: Vec<f32>
     pub enc_proj: Linear
     pub dec_proj: Linear
@@ -115,10 +155,19 @@ priv fn lang_id_list(shared: u64, size: u64, k: u64, first_all: bool, langs: [La
 pub fn Rnnt.load(mut t: Tzf) -> Rnnt fails { TzfError } {
     let langs = file_langs(t)?
     let pieces = t.pieces.clone()
-    let emb = t.take("decoder.embedding.weight")?
+    let emb = t.take_raw("decoder.embedding.weight")?
     let conv = t.take("decoder.conv.weight")?
     let d = emb.dims[1]
     let vocab = emb.dims[0]
+    let emb_f: Vec<f32> = []
+    let emb_q: Vec<u8> = []
+    let emb_s: Vec<f32> = []
+    if emb.codes.len() == vocab * d && emb.scales.len() == vocab {
+        emb_q = std.mem.take(mut emb.codes)
+        emb_s = std.mem.take(mut emb.scales)
+    } else {
+        emb_f = Tensor.dense(move emb).data
+    }
     let context = t.setting("context", conv.dims[2].to_i64()).to_u64()
     let shared = t.setting("shared", 0).to_u64()
     let size = t.setting("lang_size", 0).to_u64()
@@ -169,7 +218,9 @@ pub fn Rnnt.load(mut t: Tzf) -> Rnnt fails { TzfError } {
         d: d,
         context: context,
         vocab: vocab,
-        emb: emb.data,
+        emb: emb_f,
+        emb_q: emb_q,
+        emb_s: emb_s,
         conv: conv.data,
         enc_proj: Linear.from(t.take("joiner.encoder_proj.weight")?, t.take("joiner.encoder_proj.bias")?),
         dec_proj: Linear.from(dpw, t.take("joiner.decoder_proj.bias")?),
@@ -196,6 +247,15 @@ pub fn Rnnt.set_lang(mut r: Rnnt, k: u64) {
     r.ids = r.lang_ids[i].clone()
 }
 
+/// Drops the int8 copies of the joiner's matrices, which only `GDec.upload` reads: call it once the decoder's device
+/// is settled (the CPU decoder multiplies by the f32 rows).
+pub fn Rnnt.drop_upload_copies(mut r: Rnnt) {
+    r.out_q = []
+    r.out_s = []
+    r.dp_q = []
+    r.dp_s = []
+}
+
 /// Metal RNN-T still lacks LSTM, lang_dec, decoder conv2, and TDT. Those packs decode on the CPU.
 pub fn Rnnt.gpu_ready(r: Rnnt) -> bool {
     r.lstm.is_none() && r.lang_dec.len() == 0 && r.conv2.is_none() && r.dur.is_none()
@@ -217,6 +277,21 @@ priv fn grouped_conv(r: Rnnt, rows: [f32], k: u64) -> Vec<f32> {
     y
 }
 
+/// Value `i` of token `id`'s embedding: the int8 code times its row's scale when the rows are kept as codes, the value
+/// the f32 table would hold.
+priv fn Rnnt.emb_at(r: Rnnt, id: u64, i: u64) -> f32 {
+    if r.emb_q.len() == 0 { return r.emb[id * r.d + i] }
+    r.emb_q[id * r.d + i].to_i8().to_i64().to_f32() * r.emb_s[id]
+}
+
+/// The embedding table as f32 rows (a new copy when it is kept as codes), for uploading to a device.
+pub fn Rnnt.emb_dense(r: Rnnt) -> Vec<f32> {
+    if r.emb_q.len() == 0 { return r.emb.clone() }
+    let out: Vec<f32> = Vec.with_capacity(r.emb_q.len())
+    for id in 0u64..r.vocab { for i in 0u64..r.d { out.push(r.emb_at(id, i)) } }
+    out
+}
+
 priv fn ctx_rows(r: Rnnt, ctx: [u64]) -> Vec<f32> {
     let d = r.d
     let c = r.context
@@ -224,7 +299,7 @@ priv fn ctx_rows(r: Rnnt, ctx: [u64]) -> Vec<f32> {
     let rows: Vec<f32> = Vec.with_capacity(c * d)
     for k in 0u64..c {
         let tok = ctx[first + k]
-        for i in 0u64..d { rows.push(r.emb[tok * d + i]) }
+        for i in 0u64..d { rows.push(r.emb_at(tok, i)) }
     }
     rows
 }
@@ -284,7 +359,7 @@ pub fn Rnnt.start(r: Rnnt) -> Decoding {
         h = Vec.filled(l.hidden, 0.0f32)
         c = Vec.filled(l.hidden, 0.0f32)
         let x: Vec<f32> = []
-        for i in 0u64..r.d { x.push(r.emb[i]) }
+        for i in 0u64..r.d { x.push(r.emb_at(0, i)) }
         lstm_step(l, x, mut h, mut c)
     }
     let y = r.decoder_y(ctx)
@@ -317,7 +392,7 @@ priv fn Decoding.feed(mut dec: Decoding, r: Rnnt, id: u64) {
     let y = r.decoder_y(dec.ctx)
     if r.lstm is .Some(l) {
         let x: Vec<f32> = []
-        for i in 0u64..r.d { x.push(r.emb[id * r.d + i]) }
+        for i in 0u64..r.d { x.push(r.emb_at(id, i)) }
         lstm_step(l, x, mut dec.h, mut dec.c)
         let p = l.proj.apply(dec.h)
         for i in 0u64..y.len() { y[i] = y[i] + l.gate * p[i] }
@@ -341,10 +416,71 @@ pub fn Rnnt.logits(r: Rnnt, ep: [f32], dp: [f32]) -> Vec<f32> {
 
 /// Joiner logits over `ids` for a joint vector `h` = `joint(ep, dp)`, for callers that also need `h`.
 priv fn Rnnt.logits_h(r: Rnnt, h: [f32]) -> Vec<f32> {
+    r.logits_span(h, 0, r.ids.len())
+}
+
+priv const JOIN_IDS: u64 = 256
+
+/// `logits_h` of every joint vector in `hs`, in one pass over the joiner's weights and on all cores, 256 ids a
+/// task: each pair of weight rows is read once for all the vectors, where one call per vector read the whole
+/// matrix again (the Chinese joiner is 29 MB, more than the cache holds, and a beam keeps up to 4 vectors a
+/// frame). The values are the ones `logits_h` gives.
+priv fn Rnnt.logits_hs(r: Rnnt, hs: [Vec<f32>]) -> Vec<Vec<f32>> needs { std.tasks.Tasks } {
+    let n = r.ids.len()
+    let nc = (n + JOIN_IDS - 1) / JOIN_IDS
+    if nc <= 1 { return r.logits_block(hs, 0, n) }
+    let cs: Vec<u64> = []
+    for c in 0u64..nc { cs.push(c) }
+    let parts = std.tasks.par_map_dynamic(cs, 1, |c| r.logits_block(hs, c * JOIN_IDS, std.num.min((c + 1) * JOIN_IDS, n)))
+    let zs: Vec<Vec<f32>> = []
+    for j in 0u64..hs.len() {
+        let z: Vec<f32> = Vec.with_capacity(n)
+        for p in parts { for v in p[j] { z.push(v) } }
+        zs.push(z)
+    }
+    zs
+}
+
+/// The logits of ids[k0..k1] for every vector in `hs`, two ids at a time.
+priv fn Rnnt.logits_block(r: Rnnt, hs: [Vec<f32>], k0: u64, k1: u64) -> Vec<Vec<f32>> {
+    let zs: Vec<Vec<f32>> = []
+    for _h in hs { zs.push(Vec.with_capacity(k1 - k0)) }
+    if hs.len() == 0 { return zs }
+    let jd = hs[0].len()
+    let k = k0
+    while k + 1 < k1 {
+        let a = r.ids[k]
+        let b = r.ids[k + 1]
+        for j in 0u64..hs.len() {
+            let (x, y) = dot8x2(r.out.w, a * jd, b * jd, hs[j], 0, jd)
+            zs[j].push(r.out.b[a] + x)
+            zs[j].push(r.out.b[b] + y)
+        }
+        k += 2
+    }
+    if k < k1 {
+        let a = r.ids[k]
+        for j in 0u64..hs.len() { zs[j].push(r.out.b[a] + dot8(r.out.w, a * jd, hs[j], 0, jd)) }
+    }
+    zs
+}
+
+/// Logits of ids[k0..k1], two ids at a time (dot8x2: the same values as one dot8 each).
+priv fn Rnnt.logits_span(r: Rnnt, h: [f32], k0: u64, k1: u64) -> Vec<f32> {
     let jd = h.len()
-    let z: Vec<f32> = Vec.with_capacity(r.ids.len())
-    for id in r.ids {
-        z.push(r.out.b[id] + dot8(r.out.w, id * jd, h, 0, jd))
+    let z: Vec<f32> = Vec.with_capacity(k1 - k0)
+    let k = k0
+    while k + 1 < k1 {
+        let a = r.ids[k]
+        let b = r.ids[k + 1]
+        let (x, y) = dot8x2(r.out.w, a * jd, b * jd, h, 0, jd)
+        z.push(r.out.b[a] + x)
+        z.push(r.out.b[b] + y)
+        k += 2
+    }
+    if k < k1 {
+        let a = r.ids[k]
+        z.push(r.out.b[a] + dot8(r.out.w, a * jd, h, 0, jd))
     }
     z
 }
@@ -597,7 +733,7 @@ test "the beam keeps candidates in order and tells id sequences apart" {
 /// `Trail`, same-id hypotheses are found by class, decoder states are copied only when a new
 /// hypothesis is kept, a feed is done once per id history (`feed_once`), and each frame's
 /// projection and joint vector are computed once. The result is the one the search always gave.
-priv fn Rnnt.beam_tdt(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
+priv fn Rnnt.beam_tdt(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> needs { std.tasks.Tasks } {
     if t == 0 { return [] }
     let .Some(dur) = r.dur else { return [] }
     let bsz = if beam < 1 { 1 } else { beam }
@@ -632,9 +768,12 @@ priv fn Rnnt.beam_tdt(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
                 if cur[hi].pending { feed_once(r, mut cur[hi], tr, mut fed, fed_old) }
             }
             let stay: Vec<THyp> = []
+            let hs: Vec<Vec<f32>> = []
+            for hi in 0u64..cur.len() { hs.push(joint(ep, cur[hi].dec.out)) }
+            let zs = r.logits_hs(hs)
             for hi in 0u64..cur.len() {
-                let h = joint(ep, cur[hi].dec.out)
-                let lt = log_soft(r.logits_h(h))
+                let h = hs[hi]
+                let lt = log_soft(zs[hi])
                 let ld = log_soft(dur.apply(h))
                 let kk = if bsz < lt.len() { bsz } else { lt.len() }
                 top.clear()
@@ -671,7 +810,7 @@ priv fn Rnnt.beam_tdt(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
 }
 
 /// Beam search (width `beam`) over encoder frames. Returns (id, frame) pairs of the best hypothesis.
-pub fn Rnnt.beam_t(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
+pub fn Rnnt.beam_t(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> needs { std.tasks.Tasks } {
     if t == 0 { return [] }
     if r.dur is .Some(_) { return r.beam_tdt(enc, t, beam) }
     let bsz = if beam < 1 { 1 } else { beam }
@@ -759,7 +898,7 @@ pub fn Rnnt.beam_t(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
     hyps[best].toks.clone()
 }
 
-pub fn Rnnt.beam(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> {
+pub fn Rnnt.beam(r: Rnnt, enc: [f32], t: u64, beam: u64) -> Vec<u64> needs { std.tasks.Tasks } {
     let tf = r.beam_t(enc, t, beam)
     let toks: Vec<u64> = []
     for k in 0u64..tf.len() / 2 { toks.push(tf[2 * k]) }

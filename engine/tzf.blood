@@ -1,10 +1,18 @@
 /// Reader for tinyasr's `.tzf` model files (TZF1 to TZF7): settings, text settings, tensors and
-/// BPE pieces. Integer (INT4/INT8) tensors are dequantized to f32 on load, so training starts from
-/// the same weights the Rust library runs. Every length is checked against the file size.
+/// BPE pieces. Integer (INT4/INT8) tensors stay codes until they are taken: `take` turns them into f32, the same
+/// weights the Rust library runs; `take_q` hands a weight matrix over still as integers (see `QG`), and `take_raw`
+/// any tensor as the file keeps it. Every length is checked against the file size.
 namespace ta
 
-/// `codes` / `scales`: the raw int8 codes and per-row scales of an 8-bit tensor with one scale a row (else empty).
-pub struct Tensor { pub dims: Vec<u64>, pub data: Vec<f32>, pub codes: Vec<u8>, pub scales: Vec<f32> }
+/// The group size of weights `take_q` keeps as integers: one f32 scale per 64 weights of a row, the grouping every
+/// big matrix of the encoders uses. Other integer tensors become f32 in `take`.
+pub const QG: u64 = 64
+
+/// `codes` / `scales`: the raw int8 codes and per-row scales of an 8-bit tensor with one scale a row (else empty);
+/// `take` fills `data` from them and keeps them.
+/// `q` / `qs`: a 2-D integer tensor with QG-weight groups, not yet turned into `data`: one code a weight (-8..7 for
+/// INT4) and the f32 scale of each group, row by row. `take` turns them into `data`; `take_q` keeps them.
+pub struct Tensor { pub dims: Vec<u64>, pub data: Vec<f32>, pub codes: Vec<u8>, pub scales: Vec<f32>, pub q: Vec<i8>, pub qs: Vec<f32> }
 
 pub struct TzfError { pub message: str }
 
@@ -54,6 +62,19 @@ priv fn align4(mut p: u64) {
 
 priv fn f32_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
 
+/// Code `i` of the integer weights at `off`: INT8 as stored, INT4 as its nibble minus 8 (low nibble first).
+priv fn code_of(b: [u8], off: u64, bits: u64, i: u64) -> i64 {
+    if bits == 8 { return b[off + i].to_i8().to_i64() }
+    let byte = b[off + i / 2]
+    let nib = if i % 2 == 0 { byte & 15 } else { byte >> 4 }
+    nib.to_i64() - 8
+}
+
+/// Scale `g` of the scales at `off`: f16 when `st` is 1, else f32.
+priv fn scale_of(b: [u8], off: u64, st: u64, g: u64) -> f32 {
+    if st == 1 { std.f16.to_f32(std.f16.from_bits(std.bytes.load_u16_le(b, off + 2 * g))) } else { f32_at(b, off + 4 * g) }
+}
+
 /// Parses the whole file. `keep` decides which tensors are dequantized and kept (the rest are skipped).
 pub fn Tzf.parse(b: [u8], keep: str -> bool) -> Tzf fails { TzfError } {
     need(b, 0, 4)?
@@ -98,7 +119,7 @@ pub fn Tzf.parse(b: [u8], keep: str -> bool) -> Tzf fails { TzfError } {
             if want {
                 let data: Vec<f32> = Vec.with_capacity(n)
                 for i in 0u64..n { data.push(f32_at(b, p + 4 * i)) }
-                tensors.insert(name, Tensor { dims: dims, data: data, codes: [], scales: [] })
+                tensors.insert(name, Tensor { dims: dims, data: data, codes: [], scales: [], q: [], qs: [] })
             }
             p += n * 4
             continue
@@ -124,37 +145,35 @@ pub fn Tzf.parse(b: [u8], keep: str -> bool) -> Tzf fails { TzfError } {
         need(b, p, n_scales * sw)?
         let scale_off = p
         p += n_scales * sw
-        if want {
-            let data: Vec<f32> = Vec.with_capacity(n)
-            for r in 0u64..rows {
-                for c in 0u64..k {
-                    let i = r * row + c
-                    let code: i64 = if bits == 8 {
-                        b[raw_off + i].to_i8().to_i64()
-                    } else {
-                        let byte = b[raw_off + i / 2]
-                        let nib = if i % 2 == 0 { byte & 15 } else { byte >> 4 }
-                        nib.to_i64() - 8
-                    }
-                    let si = scale_off + (r * (row / group) + c / group) * sw
-                    let scale = if st == 1 {
-                        std.f16.to_f32(std.f16.from_bits(std.bytes.load_u16_le(b, si)))
-                    } else {
-                        f32_at(b, si)
-                    }
-                    data.push(code.to_f32() * scale)
-                }
-            }
-            let codes: Vec<u8> = []
-            let scales: Vec<f32> = []
-            if bits == 8 && row == group && st != 1 {
-                for r in 0u64..rows {
-                    for c in 0u64..k { codes.push(b[raw_off + r * row + c]) }
-                    scales.push(f32_at(b, scale_off + r * 4))
-                }
-            }
-            tensors.insert(name, Tensor { dims: dims, data: data, codes: codes, scales: scales })
+        if !want { continue }
+        let per_row = bits == 8 && row == group && st != 1
+        if nd == 2 && group == QG && k % QG == 0 && !per_row {
+            // Rows need no padding here, so weight i of the file is weight i of the matrix, in group i / QG.
+            let q: Vec<i8> = Vec.with_capacity(n)
+            for i in 0u64..n { q.push(code_of(b, raw_off, bits, i).to_i8()) }
+            let qs: Vec<f32> = Vec.with_capacity(n / QG)
+            for g in 0u64..n / QG { qs.push(scale_of(b, scale_off, st, g)) }
+            tensors.insert(name, Tensor { dims: dims, data: [], codes: [], scales: [], q: q, qs: qs })
+            continue
         }
+        if per_row {
+            let codes: Vec<u8> = Vec.with_capacity(n)
+            let scales: Vec<f32> = Vec.with_capacity(rows)
+            for r in 0u64..rows {
+                for c in 0u64..k { codes.push(b[raw_off + r * row + c]) }
+                scales.push(f32_at(b, scale_off + r * 4))
+            }
+            tensors.insert(name, Tensor { dims: dims, data: [], codes: codes, scales: scales, q: [], qs: [] })
+            continue
+        }
+        let data: Vec<f32> = Vec.with_capacity(n)
+        for r in 0u64..rows {
+            for c in 0u64..k {
+                let code = code_of(b, raw_off, bits, r * row + c)
+                data.push(code.to_f32() * scale_of(b, scale_off, st, r * (row / group) + c / group))
+            }
+        }
+        tensors.insert(name, Tensor { dims: dims, data: data, codes: [], scales: [], q: [], qs: [] })
     }
     let pieces: Vec<str> = []
     let n_p = rd_u32(b, mut p)?
@@ -168,8 +187,53 @@ pub fn Tzf.setting(t: Tzf, k: str, fallback: i64) -> i64 { t.cfg.lookup(k) ?? fa
 /// Whether tensor `k` is in the kept set.
 pub fn Tzf.has(t: Tzf, k: str) -> bool { t.tensors.lookup(k).is_some() }
 
-/// Moves tensor `k` out of the file (fails when it is missing).
-pub fn Tzf.take(mut t: Tzf, k: str) -> Tensor fails { TzfError } {
+/// Moves tensor `k` out of the file as f32 `data` (fails when it is missing).
+pub fn Tzf.take(mut t: Tzf, k: str) -> Tensor fails { TzfError } { Tensor.dense(t.take_raw(k)?) }
+
+/// Moves tensor `k` out of the file, a QG-grouped integer matrix still in `q` / `qs` with `data` empty, anything
+/// else as `take` gives it.
+pub fn Tzf.take_q(mut t: Tzf, k: str) -> Tensor fails { TzfError } {
+    let x = t.take_raw(k)?
+    if x.q.len() > 0 { return x }
+    Tensor.dense(x)
+}
+
+/// Moves tensor `k` out of the file as it is kept: integer weights still codes (`q` / `qs` or `codes` / `scales`),
+/// with `data` empty for them.
+pub fn Tzf.take_raw(mut t: Tzf, k: str) -> Tensor fails { TzfError } {
     let .Some(x) = t.tensors.remove(k) else { fail TzfError { message: "model file: no tensor $k" } }
     x
+}
+
+/// `x` with its weights as f32 `data`, code times scale: the values the file stands for. A QG-grouped matrix gives
+/// up its codes; an INT8 tensor with a scale a row keeps them as well.
+pub fn Tensor.dense(move x: Tensor) -> Tensor {
+    if x.q.len() > 0 {
+        let data: Vec<f32> = Vec.with_capacity(x.q.len())
+        for i in 0u64..x.q.len() { data.push(x.q[i].to_i64().to_f32() * x.qs[i / QG]) }
+        return Tensor { dims: x.dims.clone(), data: data, codes: [], scales: [], q: [], qs: [] }
+    }
+    if x.codes.len() > 0 && x.data.len() == 0 {
+        let k = x.codes.len() / x.scales.len()
+        let data: Vec<f32> = Vec.with_capacity(x.codes.len())
+        for i in 0u64..x.codes.len() { data.push(x.codes[i].to_i8().to_i64().to_f32() * x.scales[i / k]) }
+        x.data = data
+    }
+    x
+}
+
+test "kept codes turn into the f32 values take gives" {
+    let q: Vec<i8> = []
+    for i in 0u64..256 { q.push((((i * 7) % 16).to_i64() - 8).to_i8()) }
+    let qs: Vec<f32> = [0.5, 0.25, 2.0, 0.125]
+    let want = Tensor.dense(Tensor { dims: [2, 128], data: [], codes: [], scales: [], q: q.clone(), qs: qs.clone() })
+    assert want.q.len() == 0 && want.data.len() == 256
+    assert want.data[70] == 0.5 && want.data[250] == -0.25
+    let got = Linear.from_q(Tensor { dims: [2, 128], data: [], codes: [], scales: [], q: q, qs: qs }, []).dense()
+    for i in 0u64..256 { assert got[i].to_bits() == want.data[i].to_bits() }
+    let codes: Vec<u8> = [1, 255, 128, 2, 0, 127]
+    let rows = Tensor.dense(Tensor { dims: [2, 3], data: [], codes: codes, scales: [0.5, 2.0], q: [], qs: [] })
+    let expect: Vec<f32> = [0.5, -0.5, -64.0, 4.0, 0.0, 254.0]
+    for i in 0u64..6 { assert rows.data[i] == expect[i] }
+    assert rows.codes.len() == 6 && rows.scales.len() == 2
 }

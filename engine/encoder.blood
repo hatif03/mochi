@@ -1,7 +1,8 @@
 /// tinyasr's Zipformer2 encoder (non-streaming, full context), ported from model.rs: front end
 /// (3 convolutions + ConvNeXt + BiasNorm), 6 stacks of Zipformer2 layers at different frame
-/// rates and widths, and the output downsample to 25 Hz. Plain CPU loops in PyTorch weight
-/// layout (int4 weights dequantized to f32 at load): the reference the Metal kernels are checked against.
+/// rates and widths, and the output downsample to 25 Hz. CPU loops in PyTorch weight layout, the layer
+/// matrices kept as int8 codes and turned back into their exact f32 rows tile by tile (`Linear.rows_act`):
+/// the reference the Metal kernels are checked against.
 namespace ta
 
 priv fn softplus(x: f32) -> f32 { std.f32.max(x, 0.0) + std.f32.ln(1.0 + std.f32.exp(-std.f32.abs(x))) }
@@ -42,34 +43,80 @@ priv fn softmax_vec(b: [f32]) -> Vec<f32> {
     e
 }
 
-/// Rows of `x` (`rows` x l.n_in) times W^T plus bias, on all cores (blocks of 16 rows).
+/// Rows of `x` (`rows` x l.n_in) times W^T plus bias, on all cores.
 pub fn Linear.rows(l: Linear, x: [f32], rows: u64) -> Vec<f32> needs { std.tasks.Tasks } {
     l.rows_act(x, rows, false)
 }
 
+priv const TILE_ROWS: u64 = 64
+
 /// `rows`, then swoosh_l of each value as it is made when `swoosh`: no second pass, no second buffer.
+/// The work is cut into tiles of up to `TILE_ROWS` rows by a share of the outputs, and each core takes the next
+/// tile when it is free: the downsampled stacks have the widest weights and the fewest rows (34 for 5 s of speech),
+/// so blocks of rows alone left most cores idle there, and fast and slow cores got equal shares. A tile turns the
+/// weight rows of a matrix kept as integers back into f32 once, for all its rows. Every value is still the dot8 of
+/// a weight row and an input row (`dot8x2` gives the same bits for two rows at once), so the result does not
+/// depend on the tiles, the storage or the cores.
 priv fn Linear.rows_act(l: Linear, x: [f32], rows: u64, swoosh: bool) -> Vec<f32> needs { std.tasks.Tasks } {
-    let nb = (rows + 15) / 16
-    let blocks: Vec<u64> = []
-    for b in 0u64..nb { blocks.push(b) }
-    let parts = std.tasks.par_map(blocks, |b| {
-        let r0 = b * 16
-        let r1 = if r0 + 16 < rows { r0 + 16 } else { rows }
-        // Output-major: one weight row stays in L1 while the block's rows stream past it.
-        let out: Vec<f32> = Vec.filled((r1 - r0) * l.n_out, 0.0)
+    if rows == 0 { return [] }
+    let nr = (rows + TILE_ROWS - 1) / TILE_ROWS
+    let rb = (rows + nr - 1) / nr
+    let want = 4 * std.tasks.Tasks.width()
+    let split = std.num.clamp((want + nr - 1) / nr, 1, (l.n_out + 7) / 8)
+    let ob = (l.n_out + split - 1) / split
+    let no = (l.n_out + ob - 1) / ob
+    let tiles: Vec<u64> = []
+    for t in 0u64..nr * no { tiles.push(t) }
+    let parts = std.tasks.par_map_dynamic(tiles, 1, |t| {
+        let r0 = t / no * rb
+        let r1 = std.num.min(r0 + rb, rows)
+        let o0 = t % no * ob
+        let o1 = std.num.min(o0 + ob, l.n_out)
+        let w = o1 - o0
+        let n = l.n_in
+        // Output-major, two outputs at a time: their weight rows stay in L1 while the tile's rows stream past them.
+        let out: Vec<f32> = Vec.filled((r1 - r0) * w, 0.0)
         let has_b = l.b.len() > 0
-        for o in 0u64..l.n_out {
-            let bias: f32 = if has_b { l.b[o] } else { 0.0 }
-            let wb = o * l.n_in
-            for r in r0..r1 {
-                let v = bias + dot8(l.w, wb, x, r * l.n_in, l.n_in)
-                out[(r - r0) * l.n_out + o] = if swoosh { swoosh_l(v) } else { v }
+        let qd = l.q.len() > 0
+        let wr: Vec<f32> = if qd { Vec.filled(2 * n, 0.0) } else { [] }
+        let o: u64 = o0
+        while o < o1 {
+            let b0: f32 = if has_b { l.b[o] } else { 0.0 }
+            if o + 1 < o1 {
+                let b1: f32 = if has_b { l.b[o + 1] } else { 0.0 }
+                if qd {
+                    l.row_into(o, mut wr, 0)
+                    l.row_into(o + 1, mut wr, n)
+                }
+                for r in r0..r1 {
+                    let (d0, d1) = if qd { dot8x2(wr, 0, n, x, r * n, n) } else { dot8x2(l.w, o * n, (o + 1) * n, x, r * n, n) }
+                    let v0 = b0 + d0
+                    let v1 = b1 + d1
+                    out[(r - r0) * w + o - o0] = if swoosh { swoosh_l(v0) } else { v0 }
+                    out[(r - r0) * w + o + 1 - o0] = if swoosh { swoosh_l(v1) } else { v1 }
+                }
+                o += 2
+                continue
             }
+            if qd { l.row_into(o, mut wr, 0) }
+            for r in r0..r1 {
+                let d = if qd { dot8(wr, 0, x, r * n, n) } else { dot8(l.w, o * n, x, r * n, n) }
+                let v = b0 + d
+                out[(r - r0) * w + o - o0] = if swoosh { swoosh_l(v) } else { v }
+            }
+            o += 1
         }
         out
     })
-    let y: Vec<f32> = Vec.with_capacity(rows * l.n_out)
-    for p in parts { for v in p { y.push(v) } }
+    let y: Vec<f32> = Vec.filled(rows * l.n_out, 0.0)
+    std.tasks.par_for_chunks_mut(mut y, rb * l.n_out, |b, ys| {
+        for j in 0u64..no {
+            let p = parts[b * no + j]
+            let o0 = j * ob
+            let w = p.len() / (ys.len() / l.n_out)
+            for i in 0u64..p.len() { ys[i / w * l.n_out + o0 + i % w] = p[i] }
+        }
+    })
     y
 }
 
@@ -550,7 +597,15 @@ priv fn lin(mut t: Tzf, k: str, bias: bool) -> Linear fails { TzfError } {
     let n_out = w.dims[0]
     let n_in = w.data.len() / n_out
     let b: Vec<f32> = if bias { t.take("$k.bias")?.data } else { [] }
-    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in }
+    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: [], qs: [] }
+}
+
+/// A layer's matrix, kept as integers when the file has it so (`Tzf.take_q`). Used only through `Linear.rows`.
+priv fn qlin(mut t: Tzf, k: str, bias: bool) -> Linear fails { TzfError } {
+    let w = t.take_q("$k.weight")?
+    if w.dims.len() == 0 || w.dims[0] == 0 { fail TzfError { message: "model file: $k.weight is empty" } }
+    let b: Vec<f32> = if bias { t.take("$k.bias")?.data } else { [] }
+    Linear.from_q(w, b)
 }
 
 priv fn vec_of(mut t: Tzf, k: str) -> Vec<f32> fails { TzfError } { t.take(k)?.data }
@@ -561,18 +616,18 @@ priv fn norm_of(mut t: Tzf, k: str) -> BiasNorm fails { TzfError } {
 }
 
 priv fn ff_of(mut t: Tzf, p: str) -> FeedForward fails { TzfError } {
-    FeedForward { inp: lin(mut t, "$p.in_proj", true)?, out: lin(mut t, "$p.out_proj", true)? }
+    FeedForward { inp: qlin(mut t, "$p.in_proj", true)?, out: qlin(mut t, "$p.out_proj", true)? }
 }
 
 priv fn conv_of(mut t: Tzf, p: str, dim: u64, kernel: u64) -> ConvMod fails { TzfError } {
     ConvMod {
-        inp: lin(mut t, "$p.in_proj", true)?,
+        inp: qlin(mut t, "$p.in_proj", true)?,
         causal_w: vec_of(mut t, "$p.depthwise_conv.causal_conv.weight")?,
         causal_b: vec_of(mut t, "$p.depthwise_conv.causal_conv.bias")?,
         chunk_w: vec_of(mut t, "$p.depthwise_conv.chunkwise_conv.weight")?,
         chunk_b: vec_of(mut t, "$p.depthwise_conv.chunkwise_conv.bias")?,
         scale: vec_of(mut t, "$p.depthwise_conv.chunkwise_conv_scale")?,
-        out: lin(mut t, "$p.out_proj", true)?,
+        out: qlin(mut t, "$p.out_proj", true)?,
         dim: dim,
         kernel: kernel,
     }
@@ -597,8 +652,8 @@ pub fn Encoder.load(mut t: Tzf) -> Encoder fails { TzfError } {
             let p = "$base.layers.$l"
             layers.push(Layer {
                 attn: AttnWeights {
-                    in_proj: lin(mut t, "$p.self_attn_weights.in_proj", true)?,
-                    pos: lin(mut t, "$p.self_attn_weights.linear_pos", false)?,
+                    in_proj: qlin(mut t, "$p.self_attn_weights.in_proj", true)?,
+                    pos: qlin(mut t, "$p.self_attn_weights.linear_pos", false)?,
                     heads: heads,
                     qd: qd,
                     pd: pd,
@@ -607,12 +662,12 @@ pub fn Encoder.load(mut t: Tzf) -> Encoder fails { TzfError } {
                 ff2: ff_of(mut t, "$p.feed_forward2")?,
                 ff3: ff_of(mut t, "$p.feed_forward3")?,
                 nonlin: NonlinAttn {
-                    inp: lin(mut t, "$p.nonlin_attention.in_proj", true)?,
-                    out: lin(mut t, "$p.nonlin_attention.out_proj", true)?,
+                    inp: qlin(mut t, "$p.nonlin_attention.in_proj", true)?,
+                    out: qlin(mut t, "$p.nonlin_attention.out_proj", true)?,
                     hid: 3 * dim / 4,
                 },
-                sa1: SelfAttn { inp: lin(mut t, "$p.self_attn1.in_proj", true)?, out: lin(mut t, "$p.self_attn1.out_proj", true)?, heads: heads },
-                sa2: SelfAttn { inp: lin(mut t, "$p.self_attn2.in_proj", true)?, out: lin(mut t, "$p.self_attn2.out_proj", true)?, heads: heads },
+                sa1: SelfAttn { inp: qlin(mut t, "$p.self_attn1.in_proj", true)?, out: qlin(mut t, "$p.self_attn1.out_proj", true)?, heads: heads },
+                sa2: SelfAttn { inp: qlin(mut t, "$p.self_attn2.in_proj", true)?, out: qlin(mut t, "$p.self_attn2.out_proj", true)?, heads: heads },
                 conv1: conv_of(mut t, "$p.conv_module1", dim, kernel)?,
                 conv2: conv_of(mut t, "$p.conv_module2", dim, kernel)?,
                 norm: norm_of(mut t, "$p.norm")?,
