@@ -352,6 +352,50 @@ uint64_t ms_clipboard_get(uint8_t *dst, size_t len) {
     }
 }
 
+// ---- the pasteboard around a paste ----
+// What the pasteboard held before a paste, to put back after it: every item, with the data of each
+// of its types (text, rich text, images, copied files). A type whose data is only promised, as a
+// file promise, gives none and is left out.
+static NSArray<NSPasteboardItem *> *tb_clip = nil;
+
+// Saves the pasteboard, replacing an earlier save. Returns how many items it kept.
+int32_t ms_clip_save(void) {
+    @autoreleasepool {
+        NSMutableArray<NSPasteboardItem *> *items = [NSMutableArray array];
+        for (NSPasteboardItem *it in [NSPasteboard generalPasteboard].pasteboardItems) {
+            NSPasteboardItem *copy = [[NSPasteboardItem alloc] init];
+            for (NSPasteboardType t in it.types) {
+                NSData *d = [it dataForType:t];
+                if (d) [copy setData:d forType:t];
+            }
+            if (copy.types.count > 0) [items addObject:copy];
+        }
+        tb_clip = items;
+        return (int32_t)items.count;
+    }
+}
+
+// Puts the saved pasteboard back, with the transient marker when `transient` (the user copied it
+// once already; a clipboard manager needs it only once), and forgets it.
+int32_t ms_clip_restore(int32_t transient) {
+    @autoreleasepool {
+        if (!tb_clip) return -1;
+        NSArray<NSPasteboardItem *> *items = tb_clip;
+        tb_clip = nil;
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        if (items.count == 0) return 0;
+        if (transient) [items[0] setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
+        return [pb writeObjects:items] ? 0 : -1;
+    }
+}
+
+// Forgets the saved pasteboard: the user copied something new after the paste.
+int32_t ms_clip_forget(void) {
+    tb_clip = nil;
+    return 0;
+}
+
 static void tb_wait_mods(void) {
     for (int i = 0; i < 100; i++) {
         CGEventFlags f = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);

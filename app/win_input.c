@@ -622,6 +622,99 @@ uint64_t ms_clipboard_get(uint8_t *dst, size_t len) {
     return wrote;
 }
 
+// ---- the clipboard around a paste ----
+// What the clipboard held before a paste, to put back after it: every format that is a block of
+// memory (text, rich text, HTML, images as DIBs, copied files, an app's own formats) and enhanced
+// metafiles. Skipped: bitmaps, palettes, old metafiles and the 8-bit text formats, which Windows
+// makes again from the Unicode text, DIB or metafile kept here; private and GDI-object formats,
+// which are not memory the clipboard can hand over; and OLE's own two, which point at the old
+// owner.
+typedef struct { UINT fmt; HANDLE h; } tb_clip_item;
+static tb_clip_item *tb_clip = NULL;
+static int tb_clip_n = -1;  // -1: nothing saved
+
+static void tb_clip_drop(void) {
+    for (int i = 0; i < tb_clip_n; i++) {
+        if (!tb_clip[i].h) continue;
+        if (tb_clip[i].fmt == CF_ENHMETAFILE) DeleteEnhMetaFile((HENHMETAFILE)tb_clip[i].h);
+        else GlobalFree(tb_clip[i].h);
+    }
+    free(tb_clip);
+    tb_clip = NULL;
+    tb_clip_n = -1;
+}
+
+static int tb_clip_skip(UINT f) {
+    switch (f) {
+    case CF_BITMAP: case CF_PALETTE: case CF_METAFILEPICT: case CF_OWNERDISPLAY: case CF_DSPBITMAP:
+    case CF_DSPMETAFILEPICT: case CF_DSPENHMETAFILE: case CF_TEXT: case CF_OEMTEXT:
+        return 1;
+    }
+    if ((f >= CF_PRIVATEFIRST && f <= CF_PRIVATELAST) || (f >= CF_GDIOBJFIRST && f <= CF_GDIOBJLAST)) return 1;
+    wchar_t name[32];
+    if (f >= 0xC000 && GetClipboardFormatNameW(f, name, 32) > 0)
+        return wcscmp(name, L"DataObject") == 0 || wcscmp(name, L"Ole Private Data") == 0;
+    return 0;
+}
+
+static HANDLE tb_clip_copy(UINT f, HANDLE h) {
+    if (f == CF_ENHMETAFILE) return CopyEnhMetaFileW((HENHMETAFILE)h, NULL);
+    SIZE_T n = GlobalSize(h);
+    void *src = n ? GlobalLock(h) : NULL;
+    if (!src) return NULL;
+    HGLOBAL copy = GlobalAlloc(GMEM_MOVEABLE, n);
+    void *dst = copy ? GlobalLock(copy) : NULL;
+    if (dst) { memcpy(dst, src, n); GlobalUnlock(copy); }
+    else if (copy) { GlobalFree(copy); copy = NULL; }
+    GlobalUnlock(h);
+    return copy;
+}
+
+// Saves the clipboard, replacing an earlier save. Returns how many formats it kept, or -1 when the
+// clipboard could not be opened.
+int32_t ms_clip_save(void) {
+    tb_clip_drop();
+    if (!OpenClipboard(NULL)) return -1;
+    int cap = 0;
+    for (UINT f = EnumClipboardFormats(0); f; f = EnumClipboardFormats(f)) cap++;
+    tb_clip = (tb_clip_item *)calloc(cap ? (size_t)cap : 1, sizeof *tb_clip);
+    if (!tb_clip) { CloseClipboard(); return -1; }
+    tb_clip_n = 0;
+    for (UINT f = EnumClipboardFormats(0); f && tb_clip_n < cap; f = EnumClipboardFormats(f)) {
+        if (tb_clip_skip(f)) continue;
+        HANDLE h = GetClipboardData(f);
+        HANDLE copy = h ? tb_clip_copy(f, h) : NULL;
+        if (copy) { tb_clip[tb_clip_n].fmt = f; tb_clip[tb_clip_n].h = copy; tb_clip_n++; }
+    }
+    CloseClipboard();
+    return tb_clip_n;
+}
+
+// Puts the saved clipboard back, with the markers of ms_clipboard_set when `transient` (the user
+// copied it once already; history needs it only once), and forgets it.
+int32_t ms_clip_restore(int32_t transient) {
+    if (tb_clip_n < 0) return -1;
+    if (!OpenClipboard(NULL)) { tb_clip_drop(); return -1; }
+    EmptyClipboard();
+    for (int i = 0; i < tb_clip_n; i++) {
+        if (SetClipboardData(tb_clip[i].fmt, tb_clip[i].h)) tb_clip[i].h = NULL;  // the clipboard owns it now
+    }
+    if (transient) {
+        tb_clip_dword(L"ExcludeClipboardContentFromMonitorProcessing", 0);
+        tb_clip_dword(L"CanIncludeInClipboardHistory", 0);
+        tb_clip_dword(L"CanUploadToCloudClipboard", 0);
+    }
+    CloseClipboard();
+    tb_clip_drop();
+    return 0;
+}
+
+// Forgets the saved clipboard: the user copied something new after the paste.
+int32_t ms_clip_forget(void) {
+    tb_clip_drop();
+    return 0;
+}
+
 static void tb_send_vk(WORD vk, int up) {
     INPUT in;
     memset(&in, 0, sizeof(in));
