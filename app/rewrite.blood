@@ -412,7 +412,8 @@ priv fn hi_target(out: [str], k: u64) -> (u64, u64) {
 /// Spoken corrections, as in Wispr Flow: "coffee at 2, actually 3" is "coffee at 3", and "to
 /// Tuesday. No, Wednesday." is "to Wednesday." Only a number, time, day or month is swapped, for
 /// one of the same kind, and only where the new one closes the thought: "This is actually good",
-/// "Actually, Tuesday was when we met" and "at 5. Actually 6 works better" stay as they were said.
+/// "Actually, Tuesday was when we met", "at 5. Actually 6 works better" and "Thursday, actually no
+/// Friday slots are left" stay as they were said.
 /// In Hindi "X नहीं Y" always means Y, and a correction can follow the verb: "रिव्यू मंगलवार को
 /// रखते हैं, नहीं बुधवार को." is "रिव्यू बुधवार को रखते हैं." "नहीं आ सकता" and "नहीं तो" stay.
 priv fn apply_corrections(ws: [str]) -> Vec<str> {
@@ -425,7 +426,8 @@ priv fn apply_corrections(ws: [str]) -> Vec<str> {
             let yk = kind_of(ws[y])
             let yn: u64 = if tail_of(ws[y]).len() == 0 && y + 1 < ws.len() && follows_value(ws[y + 1], yk) { 2 } else { 1 }
             // "2, no one else did": a pronoun, not a correction
-            let no_one = bare(ws[y - 1]) == "no" && tail_of(ws[y - 1]).len() == 0 && bare(ws[y]) == "one"
+            let bare_no = bare(ws[y - 1]) == "no" && tail_of(ws[y - 1]).len() == 0
+            let no_one = bare_no && bare(ws[y]) == "one"
             let hi = false
             for k in j..y { if is_hi_cue(ws[k]) { hi = true } }
             let xn: u64 = 1
@@ -438,7 +440,11 @@ priv fn apply_corrections(ws: [str]) -> Vec<str> {
             }
             let y_tail = tail_of(ws[y + yn - 1])
             let closes = y_tail.len() > 0 || y + yn == ws.len()
-            if yk > 0 && !no_one && xk == yk {
+            // "Thursday, actually no Friday slots are left": a bare "no" before a value its sentence
+            // goes on past counts Friday slots; "3, no 4 seats." still corrects 3.
+            let z = y + yn
+            let no_what = bare_no && !closes && !(tail_of(ws[z]).len() > 0 || z + 1 == ws.len())
+            if yk > 0 && !no_one && !no_what && xk == yk {
                 let cue_comma = tail_of(ws[y - 1]).len() > 0
                 let ok = if hi { true } else if ends_sentence(out[out.len() - 1]) { closes } else { closes || !cue_comma }
                 if ok {
@@ -784,6 +790,14 @@ test "cue words in a row are one cue, in any order" {
         assert rewrite_text("Let's meet Thursday, $cue, Friday.", DictDoc {}, false).text == "Let's meet Friday."
         assert rewrite_text("Coffee at 2, $cue, 3.", DictDoc {}, false).text == "Coffee at 3."
     }
+}
+
+test "a bare no before a value's noun is not a correction" {
+    // Jace's pair, with AI formatting off: the same words up to "Friday"
+    assert rewrite_text("Book Thursday, actually no, Friday.", DictDoc {}, false).text == "Book Friday."
+    assert rewrite_text("Book Thursday, actually no Friday slots are left.", DictDoc {}, false).text == "Book Thursday, actually no Friday slots are left."
+    assert rewrite_text("Book Thursday, actually no Friday.", DictDoc {}, false).text == "Book Friday."
+    assert rewrite_text("Meet at 2, no 3 pm slots are free.", DictDoc {}, false).text == "Meet at 2, no 3 pm slots are free."
 }
 
 test "no one is not a correction" {

@@ -18,6 +18,9 @@ $clips = [ordered]@{
   "correction-no-wait"     = "Book 2, no wait, actually 3 seats."
   "correction-sorry-no"    = "Call me at 2, sorry, no, 3."
   "correction-wait-no"     = "Move the launch to Monday, wait, no, Tuesday."
+  # the same words up to "Friday": only the first is a correction
+  "correction-no-friday"   = "Book Thursday, actually no, Friday."
+  "not-a-correction-no"    = "Book Thursday, actually no Friday slots are left."
   "long"            = (Get-Content (Join-Path $PSScriptRoot "..\fixtures\para_long.txt") -Raw).Trim() + " " + $plan
 }
 New-Item -ItemType Directory -Force $out | Out-Null

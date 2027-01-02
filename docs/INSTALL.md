@@ -50,10 +50,21 @@ Models, history and settings live in `~/.local/share/mochi/models`. There is no 
 
 Known gaps: terminals paste with Ctrl + Shift + V, so Mochi's Ctrl + V does not paste there; the paste key is sent by key position, so Dvorak and Colemak layouts get another letter; the AI key is kept in a file only your account can read (mode 0600), not a keyring; and on GNOME the desktop, not Mochi, places the bar. The Linux build is built and tested in CI and in WSL2 with fixtures; it has not been used on a physical Linux desktop by the maintainers yet. Reports are welcome in [issues](https://github.com/hatif03/mochi/issues).
 
+## Update
+
+**Settings → About → Check for updates** asks GitHub for the newest release. Mochi never checks on its own, and the request carries nothing about you or your computer. Languages, history, dictionary and settings stay through an update on every platform.
+
+- **Windows, installed:** when a newer version is out, choose **Update to** it. Mochi downloads `Mochi-Setup-x64.exe`, keeps it only if its SHA-256 is the one GitHub lists for that file, runs it over this copy, and quits. The installer opens the new Mochi when it is done. Installing a downloaded `Mochi-Setup-x64.exe` yourself does the same: it closes a running Mochi first.
+- **Windows, portable:** quit Mochi, then unzip the new `mochi-windows-x64.zip` over the old folder. Keep its `models` folder.
+- **Mac:** quit Mochi from its menu bar icon, open the new dmg, drag **Mochi** to **Applications**, and choose **Replace**. It is not notarized, so choose **Open Anyway** again. Because it is not signed with a Developer ID either, macOS may take the new copy for a new app. If the talk key or paste stops working, remove Mochi from **Accessibility** and **Input Monitoring** with **−**, then add it back.
+- **Linux:** quit Mochi (Settings → Quit Mochi), unpack the new `mochi-linux-x64.tar.gz` and run its `install.sh`. The `input` group and udev rule from step 2 stay.
+
+Mochi 0.3.0 has no update button. To leave 0.3.0, install the newest version by hand, over the old one, as above. Later versions have the button.
+
 ## After install
 
 - **Languages:** add packs from the Languages page; one language is the default at a time.
 - **Dictionary:** words to keep spelled your way, and "when I say this, write that" replacements.
 - **Settings:** talk key preset, "paste exactly what I said" (skips the cleanup), how long to keep history (off, 1, 7 or 30 days, forever), the Mochi bar, the start and stop tone, start at sign-in.
 
-Audio stays on the computer. The only downloads are the packs you pick, from Hugging Face `TelegramMessenger/TinyASR`. If you turn on AI formatting, the text of each dictation (never the audio) also goes to the model server you chose.
+Audio stays on the computer. The only downloads are the packs you pick, from Hugging Face `TelegramMessenger/TinyASR`, and updates from GitHub when you ask for them. If you turn on AI formatting, the text of each dictation (never the audio) also goes to the model server you chose.

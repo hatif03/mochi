@@ -1,0 +1,165 @@
+// Updates from GitHub Releases. Nothing here runs unless the person asks: the About card's button,
+// or `mochi update`. No account, nothing about the computer is sent.
+namespace mochi
+
+/// This build's version. The release workflow checks it against package.blood and the tag.
+pub const VERSION: str = "0.3.0"
+
+pub const RELEASES: str = "https://github.com/hatif03/mochi/releases/latest"
+priv const LATEST_API: str = "https://api.github.com/repos/hatif03/mochi/releases/latest"
+
+/// The Windows installer; run over an older Mochi, it keeps the models folder.
+pub const SETUP_NAME: str = "Mochi-Setup-x64.exe"
+
+/// The newest release: its version and the SHA-256 GitHub lists for one of its files.
+pub struct Release {
+    pub version: str = ""
+    pub sha256: str = ""
+}
+
+/// "0.4.0" from the tag "v0.4.0"; "" unless it is three numbers with dots, so it is safe in a URL.
+pub fn tag_version(tag: str) -> str {
+    let v = if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag.clone() }
+    let parts = v.split(".")
+    if parts.len() != 3 { return "" }
+    for p in parts {
+        if p.len() == 0 || p.len() > 6 { return "" }
+        for i in 0u64..p.len() {
+            if p.byte(i) < '0' || p.byte(i) > '9' { return "" }
+        }
+    }
+    v
+}
+
+/// Whether version `a` comes after `b`, number by number: "0.10.0" is after "0.9.1".
+pub fn newer(a: str, b: str) -> bool {
+    let x = tag_version(a).split(".")
+    let y = tag_version(b).split(".")
+    if x.len() != 3 || y.len() != 3 { return false }
+    for i in 0u64..3 {
+        let p = std.num.parse_u64(x[i]) ?? 0u64
+        let q = std.num.parse_u64(y[i]) ?? 0u64
+        if p != q { return p > q }
+    }
+    false
+}
+
+/// The version, and the SHA-256 of the file named `asset`, from GitHub's JSON for a release.
+/// Empty fields for what is missing or malformed; `asset` "" asks for the version only.
+pub fn parse_release(body: [u8], asset: str) -> Release fails { std.json.Bad } {
+    let c = std.json.Cursor.new(body)
+    let r = Release { version: tag_version(c.opt_str("tag_name")? ?? "") }
+    if asset.len() == 0 { return r }
+    let .Some(list) = c.opt_field("assets")? else { return r }
+    loop {
+        let .Some(a) = list.next_elem()? else { break }
+        if (a.opt_str("name")? ?? "") != asset { continue }
+        let d = a.opt_str("digest")? ?? ""
+        let hex = if d.starts_with("sha256:") { d[7..d.len()].clone() } else { "" }
+        if is_sha256_hex(hex) { r.sha256 = hex }
+        break
+    }
+    r
+}
+
+priv fn is_sha256_hex(s: str) -> bool {
+    if s.len() != 64 { return false }
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// Where a file of release `version` downloads from. Built here, not taken from GitHub's answer.
+pub fn asset_url(version: str, name: str) -> str {
+    "https://github.com/hatif03/mochi/releases/download/v$version/$name"
+}
+
+/// The newest release on GitHub, with the SHA-256 of `asset` when one is named.
+pub fn latest_release(asset: str) -> Release needs { http.Client } fails { FetchError } {
+    let resp = http.Client.get(LATEST_API, http.RequestOptions {
+        headers: [("User-Agent", "Mochi"), ("Accept", "application/vnd.github+json")],
+        timeout: .Some(download_timeout()),
+        max_response_bytes: .Some(1048576),
+    }) catch {
+        err => fail FetchError { message: http.ClientError.describe(err) }
+    }
+    if resp.status != 200 { fail FetchError { message: "GitHub answered HTTP ${resp.status}" } }
+    let r = parse_release(resp.body.view_of(), asset) catch { std.json.Bad { .. } => Release {} }
+    if r.version.len() == 0 { fail FetchError { message: "GitHub's answer named no release version" } }
+    r
+}
+
+/// Downloads release `r`'s Windows installer into DIR/update and keeps it only if it has the SHA-256
+/// GitHub lists for it. Returns its path.
+pub fn fetch_setup(dir: str, r: Release, progress: bool) -> str needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+    if r.sha256.len() == 0 { fail FetchError { message: "GitHub lists no SHA-256 for $SETUP_NAME in Mochi ${r.version}" } }
+    let data = fetch_bytes(asset_url(r.version, SETUP_NAME), SETUP_NAME, progress)?
+    if !sha256_is(data.view_of(), r.sha256) { fail FetchError { message: "the installer is not the file GitHub lists (its SHA-256 differs), so it was not kept" } }
+    let sub = child_of(dir, "update")
+    std.sys.Fs.make_dir_all(sub)?
+    let path = child_of(sub, SETUP_NAME)
+    std.sys.Fs.write_atomic(path, data.view_of())?
+    path
+}
+
+test "release versions compare number by number" {
+    assert tag_version("v0.4.0") == "0.4.0"
+    assert tag_version("0.10.2") == "0.10.2"
+    assert tag_version("v0.4.0-beta") == ""
+    assert tag_version("v0.4") == ""
+    assert tag_version("v0..1") == ""
+    assert tag_version("v1.2.3/../../x") == ""
+    assert newer("v0.10.0", "0.9.1")
+    assert newer("0.3.1", VERSION) || VERSION != "0.3.0"
+    assert !newer("v0.3.0", "0.3.0")
+    assert !newer("0.2.9", "0.3.0")
+    assert !newer("garbage", "0.3.0")
+}
+
+test "the installer's checksum comes from the asset with its name" {
+    let body = std.bytes.of_str("""
+        {"tag_name":"v0.4.0","body":"notes","assets":[{"name":"Mochi-macos-arm64.dmg","digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111"},{"name":"Mochi-Setup-x64.exe","size":4674138,"digest":"sha256:0ea40dc0ab55377e1fdd7661fbadf2028abc229b5cbecca6e53dffc0ddd6f9fc"}]}
+        """)
+    let r = parse_release(body.view_of(), SETUP_NAME) ?? Release {}
+    assert r.version == "0.4.0"
+    assert r.sha256 == "0ea40dc0ab55377e1fdd7661fbadf2028abc229b5cbecca6e53dffc0ddd6f9fc"
+    assert (parse_release(body.view_of(), "") ?? Release {}).sha256 == ""
+    // a digest that is not 64 lowercase hex characters, or a missing one, gives no checksum
+    let odd = std.bytes.of_str("""
+        {"tag_name":"v0.4.0","assets":[{"name":"Mochi-Setup-x64.exe","digest":"md5:abc"}]}
+        """)
+    assert (parse_release(odd.view_of(), SETUP_NAME) ?? Release {}).sha256 == ""
+    let none = std.bytes.of_str("""
+        {"message":"Not Found"}
+        """)
+    assert (parse_release(none.view_of(), SETUP_NAME) ?? Release {}).version == ""
+    assert asset_url("0.4.0", SETUP_NAME) == "https://github.com/hatif03/mochi/releases/download/v0.4.0/Mochi-Setup-x64.exe"
+}
+
+test "an update is kept only when its SHA-256 is the one GitHub lists" {
+    let setup = std.bytes.of_str("the new installer")
+    let sum = std.enc.hex_32(std.crypto.sha256(setup.view_of()))
+    let api = "{\"tag_name\":\"v0.4.0\",\"assets\":[{\"name\":\"Mochi-Setup-x64.exe\",\"digest\":\"sha256:$sum\"}]}"
+    let cfg = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(http.Method.Get, http.StubMatch.Exact { path: "/repos/hatif03/mochi/releases/latest" }, 200u16, api))
+        .with_route(http.StubRoute.ok(http.Method.Get, http.StubMatch.Exact { path: "/hatif03/mochi/releases/download/v0.4.0/Mochi-Setup-x64.exe" }, 200u16, http.ClientHeaders.new(), setup.clone()))
+    provide { http.Client.Stub(move cfg) } {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+            let r = latest_release(SETUP_NAME) ?? Release {}
+            assert r.version == "0.4.0" && r.sha256 == sum
+            let path = fetch_setup("m", r, false) ?? ""
+            assert path == "m/update/Mochi-Setup-x64.exe"
+            assert (std.sys.Fs.read(path) ?? []) == setup
+            // the same download against another checksum is refused and not written
+            std.sys.Fs.remove(path) ?? ()
+            let other = Release { version: "0.4.0", sha256: "0ea40dc0ab55377e1fdd7661fbadf2028abc229b5cbecca6e53dffc0ddd6f9fc" }
+            let refused: Option<str> = try fetch_setup("m", other, false)
+            assert refused.is_none()
+            assert !(std.sys.Fs.exists(path) ?? true)
+            let unlisted: Option<str> = try fetch_setup("m", Release { version: "0.4.0" }, false)
+            assert unlisted.is_none()
+        }
+    }
+}

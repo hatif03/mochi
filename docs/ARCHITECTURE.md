@@ -26,6 +26,8 @@ A separate engine process keeps the UI responsive during a 0.3–2 s transcripti
 
 AI formatting, off by default, is a third, short-lived process: `mochi polish` (`app/polish.blood`). The app writes one JSON line, `{"text": ...}`, to the child's stdin and reads one back (`ok`, `text`, `error`, `ms`, `model`); the app itself still has no `http.Client` in its effect rows. The child reads the key (DPAPI on Windows, Keychain on macOS, as `std.Redacted`), builds the provider's request (OpenAI-style `/chat/completions`, or Anthropic `/messages`), and hands it to the system `curl` as a config on stdin (`curl -q -K -`), so the key never appears in a process's arguments. It uses curl rather than Blood's `http` because `tls.awslc` speaks only TLS 1.3, and some servers people point this at (IFM, many self-hosted ones) speak only TLS 1.2. A reply is used only if its word count is within 0.3×–1.6× of the dictation (`polish_sane`); otherwise, on an error, or after 15 s, the app pastes its own text. Core dictation does not depend on it.
 
+Updates are one more short-lived process, and only when the person asks. **Check for updates** in Settings → About runs `mochi update --progress` (`app/update.blood`), which asks `api.github.com` for the latest release and prints `latest X.Y.Z`. An installed Windows copy, the one with Inno Setup's `unins000.exe` beside `Mochi.exe`, then offers **Update to X.Y.Z**, which runs `mochi update get --progress`. That child downloads `Mochi-Setup-x64.exe` into `models\update`, from a URL it builds from the version number rather than one taken from GitHub's answer. It keeps the file only if its SHA-256 is the `digest` GitHub lists for that asset, and prints `ready PATH`. The app starts the installer with `/SILENT` and quits. The installer replaces the program files, leaves `models` alone and opens the new Mochi (the `skipifnotsilent` entry in `packaging/windows/mochi.iss`). A Mac, Linux or portable copy opens the release page instead. The release workflow's Windows job checks the installer half on its VM: it installs, runs the installer again over the running copy, and checks that the old Mochi quit, the models folder stayed and the new one opened.
+
 ## Blood packages to use
 
 Search again at implementation time. As of Blood 0.0.28:
@@ -94,7 +96,7 @@ In `app/rewrite.blood`, over words with line and paragraph breaks kept as tokens
 2. Spoken punctuation and line commands, skipped after a determiner or before "of"
 3. Fillers and "you know," asides
 4. Dictionary and snippets
-5. Spoken corrections of a number, time, day or month ("at 2, actually 3"; cue words in a row count as one, "Thursday, actually no, Friday"; Hindi "नहीं")
+5. Spoken corrections of a number, time, day or month ("at 2, actually 3"; cue words in a row count as one, "Thursday, actually no, Friday", but a bare "no" before a noun is not a cue, "actually no Friday slots are left"; Hindi "नहीं")
 6. "scratch that": the sentence before it goes
 7. Lists: punctuated markers of one family counting up from 1
 8. Chat tone in chat apps (in `app.blood`, after the rules)

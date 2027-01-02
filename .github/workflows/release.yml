@@ -27,7 +27,7 @@ jobs:
           v=$(sed -n 's/^ *version: "\([^"]*\)".*/\1/p' app/package.blood | head -n 1)
           test -n "$v"
           grep -q "version: \"$v\"" engine/package.blood || { echo "::error::engine/package.blood is not $v"; exit 1; }
-          grep -q "\"Mochi $v " app/app.blood || { echo "::error::the About line in app/app.blood is not Mochi $v"; exit 1; }
+          grep -q "VERSION: str = \"$v\"" app/update.blood || { echo "::error::VERSION in app/update.blood is not $v"; exit 1; }
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$v" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match version $v in app/package.blood"
             exit 1
@@ -81,6 +81,34 @@ jobs:
           $out = & cmd /c "dist\Mochi\Mochi.exe status 2>&1"
           $out
           if (-not ($out -match "langs:")) { throw "packaged Mochi.exe did not answer status" }
+      - name: Install, then update over the running copy
+        # On this throwaway VM only. The About card's Update button runs the installer with /SILENT
+        # over an installed Mochi: the old Mochi must quit, the models folder must stay, and the
+        # installer must open the new Mochi. UI test mode keeps the key hook and tray off.
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          MOCHI_UI_TEST: "1"
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Mochi"
+          function Wait-Mochi([int]$old) {
+            for ($i = 0; $i -lt 150; $i++) {
+              $p = Get-Process Mochi -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $old } | Select-Object -First 1
+              if ($p) { return $p }
+              Start-Sleep -Milliseconds 200
+            }
+            throw "the installer did not open Mochi"
+          }
+          # WaitForExit, not Start-Process -Wait, which would also wait for the Mochi it opens.
+          (Start-Process dist\Mochi-Setup-x64.exe -ArgumentList "/SILENT", "/NORESTART" -PassThru).WaitForExit()
+          $first = Wait-Mochi 0
+          Set-Content (Join-Path $app "models\keep.txt") "kept"
+          (Start-Process dist\Mochi-Setup-x64.exe -ArgumentList "/SILENT", "/NORESTART" -PassThru).WaitForExit()
+          $second = Wait-Mochi $first.Id
+          if (-not $first.HasExited) { throw "the update left the old Mochi running" }
+          if ((Get-Content (Join-Path $app "models\keep.txt")) -ne "kept") { throw "the update lost the models folder" }
+          "updated over a running Mochi (pid $($first.Id), then $($second.Id)); models folder kept"
+          Stop-Process -Id $second.Id
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mochi-windows-x64
