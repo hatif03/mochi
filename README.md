@@ -111,7 +111,7 @@ These are Wispr Flow's defaults, so switching needs no relearning. Installs that
 | "new line", "next line", "line break" | a line break |
 | "new paragraph", "skip a line" | a blank line |
 | "Here's my list. First, eggs. Second, milk." (or "one, two", or "1. 2.") | "Here's my list:" and one numbered line per item |
-| "coffee at 2, actually 3" · "to Tuesday. No, Wednesday." | "coffee at 3" · "to Wednesday." |
+| "coffee at 2, actually 3" · "Thursday, actually no, Friday" · "मंगलवार को, नहीं, बुधवार को" | "coffee at 3" · "Friday" · "बुधवार को" |
 | "… scratch that …" | drops the sentence before it |
 | a long dictation | paragraph breaks where the topic turns ([tinypar](https://github.com/dkaraush/tinyasr)) |
 | a short message in Slack, Teams, Discord, WhatsApp, Telegram or Signal | no full stop at the end |
