@@ -53,6 +53,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 
 [Run]
 Filename: "{app}\Mochi.exe"; Description: "Open Mochi"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+; Mochi's own "Update to" button runs this installer with /SILENT and quits: open the new Mochi.
+Filename: "{app}\Mochi.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\models"

@@ -22,6 +22,7 @@ We will acknowledge the report and work on a fix before any public write-up.
 - Dictation audio stays on the machine
 - Transcripts are pasted locally
 - Language packs download over HTTPS from Hugging Face when the user adds a language, from one fixed commit of `TelegramMessenger/TinyASR`. Each file must match the SHA-256 that `app/catalog.blood` (or `app/fetch.blood`, for the shared files) gives for it, or it is not saved
+- Updates: only when the user chooses Check for updates (Settings → About), Mochi asks `api.github.com` for this repository's latest release. On an installed Windows copy, Update downloads that release's `Mochi-Setup-x64.exe` from a URL Mochi builds from the version number, and runs it only if its SHA-256 matches the digest GitHub lists for it
 - There is no account and no default telemetry
 
 ## Download safety

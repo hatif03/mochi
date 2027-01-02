@@ -1,7 +1,7 @@
 namespace mochi
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi --background            the bar and tray icon only, no window (how it starts at sign-in)\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi replay FILE.wav         replay a clip as a held key at the pace it was spoken, time the release\n  mochi polish                  format one dictation (JSON on stdin) with your own AI model\n  mochi ai-key [--remove]       store the AI formatting key read from stdin, or remove it\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
+    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi --background            the bar and tray icon only, no window (how it starts at sign-in)\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi update                  compare this version with the newest release on GitHub\n  mochi update get [--progress] [--models DIR]  download the newest Windows installer and check its SHA-256\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi replay FILE.wav         replay a clip as a held key at the pace it was spoken, time the release\n  mochi polish                  format one dictation (JSON on stdin) with your own AI model\n  mochi ai-key [--remove]       store the AI formatting key read from stdin, or remove it\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
     2
 }
 
@@ -57,6 +57,26 @@ priv fn cmd_helpers(a: [str]) -> u8 needs { HostIo, http.Client, std.sys.Fs, std
     let ms = (std.perf.now_ns() - t0) / 1000000
     if f.progress { std.sys.Stdio.write_out(std.bytes.of_str("ok\n"))?; return 0 }
     std.sys.Stdio.write_out(std.bytes.of_str("helpers ready in $dir; wrote $n bytes in ${ms} ms\n"))?
+    0
+}
+
+/// `mochi update` compares this build with the newest release; `mochi update get` downloads that
+/// release's Windows installer into the models folder and checks it. `--progress` is for the app.
+priv fn cmd_update(a: [str]) -> u8 needs { HostIo, http.Client, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { FetchError, std.sys.IoError } {
+    let get = a.len() > 1 && a[1] == "get"
+    let f = fetch_flags(a, if get { 2 } else { 1 })
+    let r = latest_release(if get { SETUP_NAME } else { "" })?
+    let line = if get {
+        let path = fetch_setup(flag_dir(f)?, r, f.progress)?
+        if f.progress { "ready $path" } else { "Mochi ${r.version}'s installer, checked: $path" }
+    } else if f.progress {
+        "latest ${r.version}"
+    } else if newer(r.version, VERSION) {
+        "Mochi ${r.version} is out; this is $VERSION. $RELEASES"
+    } else {
+        "Mochi $VERSION is the latest release."
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))?
     0
 }
 
@@ -256,6 +276,7 @@ priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, s
         "catalog" => cmd_catalog()?
         "status" => cmd_status()?
         "helpers" => cmd_helpers(a)?
+        "update" => cmd_update(a)?
         "fetch" => {
             if a.len() < 2 { return usage() }
             cmd_fetch(a)?

@@ -36,7 +36,7 @@
 | Mac | **[Mochi-macos-arm64.dmg](https://github.com/hatif03/mochi/releases/latest/download/Mochi-macos-arm64.dmg)** | Apple Silicon, macOS 15 or later |
 | Linux (preview) | **[mochi-linux-x64.tar.gz](https://github.com/hatif03/mochi/releases/latest/download/mochi-linux-x64.tar.gz)**, or [build it](#build-from-source) | x86-64 with AVX2, glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 on), PulseAudio or PipeWire |
 
-The installer is per-user: no admin rights, a Start menu entry, and a clean uninstall from Settings → Apps. Nothing is code-signed yet, so Windows SmartScreen asks once (**More info → Run anyway**), and on a Mac you open it once, then choose **Open Anyway** in System Settings → Privacy & Security. Check files against [SHA256SUMS.txt](https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt). More: [docs/INSTALL.md](docs/INSTALL.md).
+The installer is per-user: no admin rights, a Start menu entry, and a clean uninstall from Settings → Apps. Nothing is code-signed yet, so Windows SmartScreen asks once (**More info → Run anyway**), and on a Mac you open it once, then choose **Open Anyway** in System Settings → Privacy & Security. Check files against [SHA256SUMS.txt](https://github.com/hatif03/mochi/releases/latest/download/SHA256SUMS.txt). To update, use **Settings → About → Check for updates**: on Windows it installs the new version over the old one, and elsewhere it opens the download. Your languages, history and settings stay. Coming from 0.3.0, which has no button, install the new version over the old one. More: [docs/INSTALL.md](docs/INSTALL.md#update).
 
 The first run is the setup. Pick your languages (each shows its size), watch them download, check the microphone, learn the key, and dictate a sentence before you leave.
 
@@ -45,7 +45,7 @@ The first run is the setup. Pick your languages (each shows its size), watch the
 ## What it's for
 
 - **Writing without typing.** Email, chat, documents, code comments. Hold the key, say it, let go; Mochi pastes into the app you were in and puts your clipboard back.
-- **Privacy.** Audio never leaves the computer. Unless you turn on AI formatting, the only network traffic is the one-time language download from Hugging Face.
+- **Privacy.** Audio never leaves the computer. Unless you turn on AI formatting, the only network traffic is the one-time language download from Hugging Face, and an update check on GitHub when you ask for one.
 - **Many languages.** 38 TinyASR packs covering more than 100 language and script codes. Download only the ones you speak.
 - **Clean text.** Fillers go, spoken punctuation and "new line" work, "first … second …" becomes a numbered list, "at 2, actually 3" keeps the 3, and long dictations get paragraphs. Your dictionary and "say this, write that" replacements apply last. See [What you can say](#what-you-can-say).
 - **Long dictations.** Mochi transcribes each sentence as you finish it, so when you let go only the last one is left to do.
@@ -142,7 +142,7 @@ Our demos use a custom server, [IFM](https://docs.ifm.ai/): Server `https://api.
 ## Privacy
 
 - **During setup:** the language packs you pick download from Hugging Face, from one fixed commit, and each must match its SHA-256 before Mochi unpacks it. Nothing is uploaded.
-- **Checked when Mochi is built:** the code that runs the window, the talk key, the microphone, transcription and paste has no network access in its Blood effect rows, so a network call there does not compile. The engine has no dependencies and links no network library. [scripts/check-offline.sh](scripts/check-offline.sh) checks both on every change in CI. Only the download commands (`mochi fetch`, `mochi helpers`) can use the network, plus `mochi polish` when you turn on AI formatting.
+- **Checked when Mochi is built:** the code that runs the window, the talk key, the microphone, transcription and paste has no network access in its Blood effect rows, so a network call there does not compile. The engine has no dependencies and links no network library. [scripts/check-offline.sh](scripts/check-offline.sh) checks both on every change in CI. Only the download commands (`mochi fetch`, `mochi helpers`, and `mochi update` when you check for updates) can use the network, plus `mochi polish` when you turn on AI formatting.
 - **AI formatting, if you turn it on:** `mochi polish` sends the text to your server through the system's `curl` (part of Windows 10 and later, and of macOS). The request, key included, reaches curl on its standard input, never its command line.
 - **While you dictate:** the microphone is on only while Mochi is listening. While you talk, each new half second is written to Mochi's folder for the engine and deleted once it has read it; the whole clip goes the same way after you let go. A clip left behind by a crash is deleted at the next start.
 - **Pasting:** the text Mochi puts on the clipboard to paste is marked so Windows clipboard history, cloud clipboard sync and Mac clipboard managers skip it, and your whole clipboard is put back afterwards: images, formatting and copied files too (on Linux one type comes back: an image, or the text).
@@ -159,6 +159,7 @@ Our demos use a custom server, [IFM](https://docs.ifm.ai/): Server `https://api.
 | What is installed | `mochi status` |
 | Every pack and language code | `mochi catalog` |
 | Download a language | `mochi fetch en-ru-uk` (a pack or a code) |
+| Is there a newer Mochi? | `mochi update` |
 | Time a clip through the app's engine path | `mochi try fixtures/en.wav` |
 | Record the microphone | `mochi record 5 clip.wav` |
 | Save or remove the AI formatting key | `mochi ai-key < key.txt` · `mochi ai-key --remove` |

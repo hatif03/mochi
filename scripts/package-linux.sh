@@ -34,6 +34,8 @@ here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 dest="$data/mochi"
 mkdir -p "$dest" "$HOME/.local/bin" "$data/applications" "$data/icons/hicolor/scalable/apps"
+# Unlink first: a running Mochi keeps its old files, and a new one starts on the new ones.
+rm -f "$dest/mochi" "$dest/mochi-engine" "$dest/libwgpu_native.so"
 cp "$here/mochi" "$here/mochi-engine" "$here/libwgpu_native.so" "$here/LICENSE" "$here/NOTICE" "$dest/"
 chmod +x "$dest/mochi" "$dest/mochi-engine"
 ln -sf "$dest/mochi" "$HOME/.local/bin/mochi"
