@@ -1,7 +1,7 @@
 namespace mochi
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi --background            the bar and tray icon only, no window (how it starts at sign-in)\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi polish                  format one dictation (JSON on stdin) with your own AI model\n  mochi ai-key [--remove]       store the AI formatting key read from stdin, or remove it\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
+    std.sys.Stdio.eprintln("usage:\n  mochi                         the app: first-run setup, then the home window and the talk key\n  mochi --background            the bar and tray icon only, no window (how it starts at sign-in)\n  mochi catalog                 list every TinyASR pack and code\n  mochi status                  installed packs and default language\n  mochi helpers [--progress] [--models DIR]          download VAD, tinylid, and tinypar\n  mochi fetch PACK_OR_CODE [--progress] [--models DIR]  download helpers plus that pack\n  mochi try FILE.wav            run a clip through the app's resident engine, print timings\n  mochi replay FILE.wav         replay a clip as a held key at the pace it was spoken, time the release\n  mochi polish                  format one dictation (JSON on stdin) with your own AI model\n  mochi ai-key [--remove]       store the AI formatting key read from stdin, or remove it\n  mochi dictate-cli             hold the talk key in a terminal, release to paste\n  mochi dictate-file FILE.wav   transcribe a WAV with the default language and copy it\n  mochi record SECONDS FILE.wav capture the microphone to a 16 kHz WAV")
     2
 }
 
@@ -122,6 +122,88 @@ priv fn cmd_try(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys
     0
 }
 
+/// The samples of a 16-bit mono WAV, scaled as `write_wav16` writes them.
+priv fn read_wav16(path: str) -> Vec<f32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read(path)?
+    let out: Vec<f32> = []
+    let i: u64 = 12
+    while i + 8 <= b.len() {
+        let n = b[i + 4].to_u64() + b[i + 5].to_u64() * 256 + b[i + 6].to_u64() * 65536 + b[i + 7].to_u64() * 16777216
+        if b[i] == 'd' && b[i + 1] == 'a' && b[i + 2] == 't' && b[i + 3] == 'a' {
+            let end = std.num.min(i + 8 + n, b.len())
+            for j in 0u64..(end - i - 8) / 2 {
+                let u = b[i + 8 + 2 * j].to_i64() + b[i + 9 + 2 * j].to_i64() * 256
+                out.push((if u >= 32768 { u - 65536 } else { u }).to_f32() / 32767.0)
+            }
+            return out
+        }
+        i += 8 + n + n % 2
+    }
+    out
+}
+
+/// replay FILE.wav: a dictation replayed through the app's own path at the pace it was spoken. The
+/// recording grows one 20 ms tick at a time, each new half second goes to the engine as the app
+/// sends it while the key is held, and the clip's end is the release: the whole recording, the
+/// engine's reply, then the rules. No microphone, key or paste; it prints where the time after the
+/// release goes.
+priv fn cmd_replay(wav: str) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = models_dir()?
+    let doc = refresh_setup(dir)?
+    let clip = read_wav16(std.path.normalize(wav))?
+    let e = Engine {}
+    let kid: Option<std.sys.IoChild> = .None
+    engine_start(mut e, mut kid, dir, doc.default_lang)
+    // The app keeps its engine loaded, so the dictation starts once the pack is in.
+    while e.alive && !e.ready {
+        std.time.sleep(std.time.millis(20))
+        let _ = engine_poll(mut e, mut kid)
+    }
+    let chunk = std.path.join(dir, "replay-a.wav")
+    let full = std.path.join(dir, "replay-0.wav")
+    let rec: Vec<f32> = []
+    let sent: u64 = 0
+    let t0 = std.perf.now_ns()
+    while e.alive && rec.len() < clip.len() {
+        std.time.sleep(std.time.millis(20))
+        let due = std.num.min(clip.len(), (std.perf.now_ns() - t0) * 16 / 1000000)
+        for i in rec.len()..due { rec.push(clip[i]) }
+        if e.ready && !e.busy() && (sent == 0 || e.streaming) && rec.len() >= sent + 8000 {
+            let wrote = true
+            write_wav16(chunk, rec.view_of()[sent..rec.len()]) catch { std.sys.IoError { .. } => { wrote = false } }
+            if wrote && engine_add(mut e, mut kid, sent, chunk) { sent = rec.len() }
+        }
+        let _ = engine_poll(mut e, mut kid)
+    }
+    let up = std.perf.now_ns()
+    let wrote = true
+    write_wav16(full, rec.view_of()) catch { std.sys.IoError { .. } => { wrote = false } }
+    let rel = std.perf.now_ns()
+    let asked = wrote && (if e.streaming { engine_finish(mut e, mut kid, full) } else { engine_transcribe(mut e, mut kid, full) })
+    let r = ServeReply { ok: false, error: if !wrote { "cannot write $full" } else if asked { "the engine stopped" } else { "the engine is not running" } }
+    while asked && e.alive {
+        std.time.sleep(std.time.millis(20))
+        if engine_poll(mut e, mut kid) is .Some(x) {
+            r = x
+            break
+        }
+    }
+    let got = std.perf.now_ns()
+    let done = finish_text(dir, r, doc.literal)
+    let ruled = std.perf.now_ns()
+    engine_stop(mut e, mut kid)
+    if move kid is .Some(c) { std.sys.IoChild.abort(move c) }
+    forget(chunk)
+    forget(full)
+    if !r.ok {
+        std.sys.Stdio.write_out(std.bytes.of_str("no reply: ${r.error}\n"))?
+        return 1
+    }
+    let us = (ruled - got) / 1000
+    std.sys.Stdio.write_out(std.bytes.of_str("audio ${clip.len() / 16} ms, ${r.pieces} pieces done before the release (${r.streamed_ms} ms of audio, ${r.live_ms} ms of work)\nafter the release: write ${(rel - up) / 1000} us, engine ${(got - rel) / 1000000} ms (its own count ${r.total_ms}: vad ${r.vad_ms}, encoder ${r.enc_ms}, decoder ${r.dec_ms}), rules ${us} us\nrelease to text ready ${(ruled - up) / 1000000} ms\nraw: ${done.raw}\ntext: ${done.text}\n"))?
+    0
+}
+
 /// ai-key: the AI formatting key from stdin, stored the way Settings stores it (never an argument,
 /// which other programs could read).
 priv fn cmd_ai_key(a: [str]) -> u8 needs { HostIo, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { HostError, std.sys.IoError } {
@@ -188,6 +270,10 @@ priv fn dispatch(a: [str]) -> u8 needs { http.Client, std.sys.Fs, std.sys.Env, s
             if a.len() < 2 { return usage() }
             cmd_try(a[1])?
         }
+        "replay" => {
+            if a.len() < 2 { return usage() }
+            cmd_replay(a[1])?
+        }
         "dictate-cli" => dictate_loop()?
         "dictate-file" => {
             if a.len() < 2 { return usage() }
@@ -228,4 +314,28 @@ pub fn main() -> u8 {
 
 test "greets catalog size" {
     assert catalog().len() == 38
+}
+
+test "a replayed clip reads back what the app wrote, past other chunks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m")?
+        let x: Vec<f32> = [0.5, -0.25, 1.0, -1.0, 0.0]
+        write_wav16("/m/a.wav", x.view_of())?
+        let b = std.sys.Fs.read("/m/a.wav")?
+        // Other tools put chunks such as LIST before the samples; an odd size is padded to even.
+        let c = std.bytes.Bytes.new()
+        c.push_bytes(b.view_of()[0..36])
+        c.push_str("LIST")
+        c.push_u32_le(3u32)
+        c.push_str("abc")
+        c.push_byte(0u8)
+        c.push_bytes(b.view_of()[36..b.len()])
+        std.sys.Fs.write_atomic("/m/b.wav", c.view_of())?
+        let y = read_wav16("/m/b.wav")?
+        assert y.len() == x.len()
+        for i in 0..x.len() {
+            let d = y[i] - x[i]
+            assert d * d < 0.000000001
+        }
+    }
 }
