@@ -1,0 +1,135 @@
+// Does an integer matmul in plain Blood beat the f32 one the engine uses? (docs/METRICS.md L128)
+// Both compute 64 rows x 512 outputs x 512 inputs on one core. `i16_rows` follows TinyASR's x86 arithmetic
+// (8 outputs across the lanes, int8 codes widened to int16, vpmaddwd, a scale per 64 inputs), the fastest
+// integer form today's std.simd allows on AVX2: `u8x32.usdot` becomes vpdpbusd only with AVX-512 VNNI.
+//
+// usage: blood run --release tools/int8_probe.blood
+namespace int8probe
+
+// The f32 path Mochi uses: one dot per (row, output), 8 k per FMA lane, two outputs per pass.
+@inline(never)
+pub fn f32_rows(w: [f32], x: [f32], rows: u64, n: u64, k: u64, mut out: Vec<f32>) {
+    for o in 0u64..n / 2 {
+        let j = 2 * o
+        for r in 0u64..rows {
+            let s0 = std.simd.f32x8.splat(0.0)
+            let s1 = std.simd.f32x8.splat(0.0)
+            let t0 = std.simd.f32x8.splat(0.0)
+            let t1 = std.simd.f32x8.splat(0.0)
+            let i: u64 = 0
+            while i + 16 <= k {
+                let b0 = std.simd.f32x8.load_slice(x, r * k + i)
+                let b1 = std.simd.f32x8.load_slice(x, r * k + i + 8)
+                s0 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(w, j * k + i), b0, s0)
+                t0 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(w, (j + 1) * k + i), b0, t0)
+                s1 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(w, j * k + i + 8), b1, s1)
+                t1 = std.simd.f32x8.fma(std.simd.f32x8.load_slice(w, (j + 1) * k + i + 8), b1, t1)
+                i += 16
+            }
+            out[r * n + j] = std.simd.f32x8.reduce_add(std.simd.f32x8.add(s0, s1))
+            out[r * n + j + 1] = std.simd.f32x8.reduce_add(std.simd.f32x8.add(t0, t1))
+        }
+    }
+}
+
+// Integer path, upstream's arithmetic: 8 outputs in the lanes, k in pairs (vpmaddwd), 4 rows at once.
+// wp: panels of 8 outputs, [k/2][8][2] i16 as bytes. xa: each row's k pairs, each pair repeated 8 times.
+// Per 64-group: f += float(d) * (sa * sw), bias last.
+@inline(never)
+pub fn i16_rows(wp: [u8], sw: [f32], xa: [u8], sa: [f32], rows: u64, n: u64, k: u64, mut out: Vec<f32>) {
+    let ng = k / 64
+    let kp = k / 2
+    for p in 0u64..n / 8 {
+        let r: u64 = 0
+        while r + 4 <= rows {
+            let f0 = std.simd.f32x8.splat(0.0)
+            let f1 = std.simd.f32x8.splat(0.0)
+            let f2 = std.simd.f32x8.splat(0.0)
+            let f3 = std.simd.f32x8.splat(0.0)
+            for c in 0u64..ng {
+                let a0 = std.simd.i32x8.splat(0)
+                let a1 = std.simd.i32x8.splat(0)
+                let a2 = std.simd.i32x8.splat(0)
+                let a3 = std.simd.i32x8.splat(0)
+                for q in c * 32..c * 32 + 32 {
+                    let wv = std.simd.i16x16.load(wp, (p * kp + q) * 32)
+                    a0 = std.simd.i32x8.wrapping_add(a0, std.simd.i16x16.madd(wv, std.simd.i16x16.load(xa, (r * kp + q) * 32)))
+                    a1 = std.simd.i32x8.wrapping_add(a1, std.simd.i16x16.madd(wv, std.simd.i16x16.load(xa, ((r + 1) * kp + q) * 32)))
+                    a2 = std.simd.i32x8.wrapping_add(a2, std.simd.i16x16.madd(wv, std.simd.i16x16.load(xa, ((r + 2) * kp + q) * 32)))
+                    a3 = std.simd.i32x8.wrapping_add(a3, std.simd.i16x16.madd(wv, std.simd.i16x16.load(xa, ((r + 3) * kp + q) * 32)))
+                }
+                let s8 = std.simd.f32x8.load_slice(sw, (p * ng + c) * 8)
+                f0 = std.simd.f32x8.add(f0, std.simd.f32x8.mul(std.simd.i32x8.to_f32(a0), std.simd.f32x8.mul(std.simd.f32x8.splat(sa[r * ng + c]), s8)))
+                f1 = std.simd.f32x8.add(f1, std.simd.f32x8.mul(std.simd.i32x8.to_f32(a1), std.simd.f32x8.mul(std.simd.f32x8.splat(sa[(r + 1) * ng + c]), s8)))
+                f2 = std.simd.f32x8.add(f2, std.simd.f32x8.mul(std.simd.i32x8.to_f32(a2), std.simd.f32x8.mul(std.simd.f32x8.splat(sa[(r + 2) * ng + c]), s8)))
+                f3 = std.simd.f32x8.add(f3, std.simd.f32x8.mul(std.simd.i32x8.to_f32(a3), std.simd.f32x8.mul(std.simd.f32x8.splat(sa[(r + 3) * ng + c]), s8)))
+            }
+            std.simd.f32x8.store_slice(f0, mut out, r * n + p * 8)
+            std.simd.f32x8.store_slice(f1, mut out, (r + 1) * n + p * 8)
+            std.simd.f32x8.store_slice(f2, mut out, (r + 2) * n + p * 8)
+            std.simd.f32x8.store_slice(f3, mut out, (r + 3) * n + p * 8)
+            r += 4
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn lcg(s: u64) -> u64 { s * 6364136223846793005 + 1442695040888963407 }
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let rows: u64 = 64
+    let n: u64 = 512
+    let k: u64 = 512
+    let ng = k / 64
+    let kp = k / 2
+    // weights as codes in -127..127 with a scale per 64; activations as codes in -127..127 with a scale per 64
+    let wq: Vec<i16> = Vec.filled(n * k, 0i16)
+    let xq: Vec<i16> = Vec.filled(rows * k, 0i16)
+    let seed: u64 = 12345
+    for i in 0u64..n * k { seed = lcg(seed); wq[i] = ((seed >> 33) % 255).to_i64().to_i16() - 127i16 }
+    for i in 0u64..rows * k { seed = lcg(seed); xq[i] = ((seed >> 33) % 255).to_i64().to_i16() - 127i16 }
+    let sw: Vec<f32> = Vec.filled(n / 8 * ng * 8, 0.001)
+    let sa: Vec<f32> = Vec.filled(rows * ng, 0.01)
+    // f32 copies: code * scale
+    let wf: Vec<f32> = Vec.filled(n * k, 0.0)
+    for i in 0u64..n * k { wf[i] = wq[i].to_i64().to_f32() * 0.001 }
+    let xf: Vec<f32> = Vec.filled(rows * k, 0.0)
+    for i in 0u64..rows * k { xf[i] = xq[i].to_i64().to_f32() * 0.01 }
+    // panels: [p][k/2][8][2] i16 little-endian
+    let wp = std.bytes.Bytes.with_capacity(n * k * 2)
+    for p in 0u64..n / 8 {
+        for q in 0u64..kp {
+            for o in 0u64..8 {
+                for h in 0u64..2 { wp.push_u16_le(wq[(p * 8 + o) * k + 2 * q + h].to_i64().to_u64().to_u16()) }
+            }
+        }
+    }
+    let xa = std.bytes.Bytes.with_capacity(rows * kp * 32)
+    for r in 0u64..rows {
+        for q in 0u64..kp {
+            for _o in 0u64..8 {
+                for h in 0u64..2 { xa.push_u16_le(xq[r * k + 2 * q + h].to_i64().to_u64().to_u16()) }
+            }
+        }
+    }
+    let wpv = std.bytes.Bytes.into_vec(move wp)
+    let xav = std.bytes.Bytes.into_vec(move xa)
+    let o1: Vec<f32> = Vec.filled(rows * n, 0.0)
+    let o2: Vec<f32> = Vec.filled(rows * n, 0.0)
+    let reps: u64 = 20
+    let best1: u64 = std.u64.MAX
+    let best2: u64 = std.u64.MAX
+    for _t in 0u64..5 {
+        let t0 = std.perf.now_ns()
+        for _i in 0u64..reps { f32_rows(wf.view_of(), xf.view_of(), rows, n, k, mut o1) }
+        let t1 = std.perf.now_ns()
+        for _i in 0u64..reps { i16_rows(wpv.view_of(), sw.view_of(), xav.view_of(), sa.view_of(), rows, n, k, mut o2) }
+        let t2 = std.perf.now_ns()
+        best1 = std.num.min(best1, (t1 - t0) / reps)
+        best2 = std.num.min(best2, (t2 - t1) / reps)
+    }
+    let maxd: f32 = 0.0
+    for i in 0u64..rows * n { maxd = std.f32.max(maxd, std.f32.abs(o1[i] - o2[i])) }
+    std.sys.Stdio.eprintln("rows $rows n $n k $k: f32 ${best1 / 1000} us, i16 ${best2 / 1000} us, max diff $maxd, o1[7]=${o1[7]} o2[7]=${o2[7]}")
+    0
+}
