@@ -203,6 +203,16 @@ Machine for L114–L115: the machine table above (HP Laptop 14s-dy5xxx, Windows 
 
 What changed: cue words in a row count as one cue, in any order ("actually no", "no wait, actually", "sorry, no, I mean"); before, only "no" followed by "wait", "sorry" or "actually" did. "no one" after a value stays ("I counted 2, no one else did"). In Hindi, "नहीं", "मतलब", "सॉरी" and "बल्कि" are cues, a day or time keeps the word that goes with it ("मंगलवार को", "3 बजे"), "X नहीं Y" is a correction wherever Y closes, and a correction after the verb replaces the last value of its kind in that sentence. "नहीं" before a verb or before "तो" is not followed by a value, so it stays.
 
+### A bare "no" before a noun (2027-01-02, fix-no-determiner)
+
+Machine for L126: as L114. Old app: `main` at 44fa421 (PR #20 merged). New app: branch `fix-no-determiner`. Same engine, models folder and AI formatting off as L114.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L126 | Jace's pair ("Book Thursday, actually no, Friday." and "Book Thursday, actually no Friday slots are left.") and the 11 clips of L114, on TinyASR's own output, old → new | as intended in 13 of 13 → 13 of 13. TinyASR wrote "Book Thursday: Actually No, Friday." (both: "Book Friday.") and "Book Thursday. Actually, no Friday slots are left." (both keep it, because TinyASR ended the sentence after "Thursday"). Written with the comma, as Jace wrote it, the old rules gave "Book Friday slots are left."; the new ones keep the sentence, and a test now says so. Rule properties: 3,000 seeded cases each, then 2,501 and 1,709 fuzzed cases, no failures | `mochi try fixtures/_tts/CLIP.wav`; `blood test rewrite.blood`, with `-k "the rules" --seeds 3000` and `--fuzz 60s` |
+
+What changed: a "no" with no mark after it, right before the new value, reads as "no Friday slots" when the sentence goes on for two or more words past the value, so it is not a correction. One word more still corrects ("3, no 4 seats." gives "4 seats.").
+
 ### GitHub Actions runners, the int8 engine (2027-01-02, PR #19)
 
 Not real machines: label every use of these rows as a GitHub runner VM. `python scripts/bench.py --models models` in the bench workflow, 3 warm clips per case, median, on the images of V1–V8 (win25-vs2026 20261213.340.1; macos26 20261215.0569.1). Old engine: the workflow's run on `main` at 85b9687 (run 53184624843; its engine code is that of 0f8d3bb). New engine: PR #19 at 6ca2822 (run 53238395692). The Windows runner's host CPU changes from run to run (V8), so Windows times are compared only on the same host, an AMD EPYC 9V45. Raw, new engine: [bench/results/ci/](../bench/results/ci/) (the 2027-01-02 files).
@@ -358,3 +368,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-02 | L105–L107: the demo film's three dictations run through the engine and AI formatting from files, a simulation of a live dictation. |
 | 2027-01-02 | L108–L113 and V9–V14: int8 weights in memory, tiled matmuls and a parallel joiner. Byte-identical output on 56 cases across 9 packs; engine peak 292–359 → 117–157 MB. G3 still not met: the engine idles at 115–146 MB, and the app adds about 130–151 MB (L64, L87). |
 | 2027-01-02 | L114–L115: spoken corrections with cue words in a row ("actually no") and in Hindi ("नहीं"), 4 of 11 → 11 of 11 clips as intended on TinyASR's output, and the rule fuzzing again. |
+| 2027-01-02 | L126: a bare "no" before a noun is not a correction ("Thursday, actually no Friday slots are left"), from Jace's review. |

@@ -94,7 +94,7 @@ In `app/rewrite.blood`, over words with line and paragraph breaks kept as tokens
 2. Spoken punctuation and line commands, skipped after a determiner or before "of"
 3. Fillers and "you know," asides
 4. Dictionary and snippets
-5. Spoken corrections of a number, time, day or month ("at 2, actually 3"; cue words in a row count as one, "Thursday, actually no, Friday"; Hindi "नहीं")
+5. Spoken corrections of a number, time, day or month ("at 2, actually 3"; cue words in a row count as one, "Thursday, actually no, Friday", but a bare "no" before a noun is not a cue, "actually no Friday slots are left"; Hindi "नहीं")
 6. "scratch that": the sentence before it goes
 7. Lists: punctuated markers of one family counting up from 1
 8. Chat tone in chat apps (in `app.blood`, after the rules)

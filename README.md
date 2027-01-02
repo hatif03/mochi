@@ -112,11 +112,12 @@ These are Wispr Flow's defaults, so switching needs no relearning. Installs that
 | "new paragraph", "skip a line" | a blank line |
 | "Here's my list. First, eggs. Second, milk." (or "one, two", or "1. 2.") | "Here's my list:" and one numbered line per item |
 | "coffee at 2, actually 3" · "Thursday, actually no, Friday" · "मंगलवार को, नहीं, बुधवार को" | "coffee at 3" · "Friday" · "बुधवार को" |
+| "Book Thursday, actually no, Friday." · "Book Thursday, actually no Friday slots are left." | "Book Friday." · the second as said: its "no" belongs to "Friday slots" |
 | "… scratch that …" | drops the sentence before it |
 | a long dictation | paragraph breaks where the topic turns ([tinypar](https://github.com/dkaraush/tinyasr)) |
 | a short message in Slack, Teams, Discord, WhatsApp, Telegram or Signal | no full stop at the end |
 
-Wispr Flow does this with a language model on its servers. Mochi uses local rules for the cases Flow's docs describe. Each rule has a guard, so words used as themselves stay: "a new line of credit", "a period of time", "this is actually good", "the first time we met". Settings → Paste exactly what I said turns all of it off.
+Wispr Flow does this with a language model on its servers. Mochi uses local rules for the cases Flow's docs describe. Each rule has a guard, so words used as themselves stay: "a new line of credit", "a period of time", "this is actually good", "no Friday slots are left", "the first time we met". Settings → Paste exactly what I said turns all of it off.
 
 ## Your own AI model
 
