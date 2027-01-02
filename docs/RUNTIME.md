@@ -29,7 +29,7 @@ The starting Blood port is optimized for Apple Silicon Metal. This development m
 
 - `--lang` selects the pack language row
 - CPU encoder is the Windows path and the correctness reference (`--cpu`)
-- Weights are dequantized to f32 at load in the Blood engine. TinyASR Rust keeps INT4 kernels and SIMD
+- The Blood engine keeps the encoder's matrices and the decoder embedding as int8 codes and does the arithmetic in f32, the values of TinyASR's exact f32 path. TinyASR Rust keeps INT4 kernels and SIMD, and its default x86 path also rounds activations to int8
 - Live on Windows uses the CPU encoder and decoder
 
 ## Optimal plan
