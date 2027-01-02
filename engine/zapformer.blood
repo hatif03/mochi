@@ -281,12 +281,12 @@ priv fn zap_basis(t: u64) -> Vec<f32> {
 
 pub struct ZapFfn { pub inp: Linear, pub out: Linear }
 
-priv fn ZapFfn.forward(f: ZapFfn, x: [f32], t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
-    f.out.rows(zap_silu(f.inp.rows(x, t)), t)
+priv fn ZapFfn.forward(f: ZapFfn, x: [f32], t: u64) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
+    f.out.mul(zap_silu(f.inp.mul(x, t, false)), t, false)
 }
 
-priv fn zap_ffn_of(mut t: Tzf, p: str) -> ZapFfn fails { TzfError } {
-    ZapFfn { inp: qlin(mut t, "$p.in_proj", true)?, out: qlin(mut t, "$p.out_proj", true)? }
+priv fn zap_ffn_of(mut t: Tzf, p: str, ik: i32) -> ZapFfn needs { GpuSys } fails { TzfError } {
+    ZapFfn { inp: klin(mut t, "$p.in_proj", true, ik)?, out: klin(mut t, "$p.out_proj", true, ik)? }
 }
 
 pub struct ZapConv {
@@ -298,13 +298,13 @@ pub struct ZapConv {
     pub kernel: u64
 }
 
-priv fn ZapConv.forward(c: ZapConv, x: [f32], t: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn ZapConv.forward(c: ZapConv, x: [f32], t: u64) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
     let d = c.dim
     let k = c.kernel
     let left = k - 1
     let xs: Vec<f32> = Vec.with_capacity(x.len())
     for v in x { xs.push(v * 3.0) }
-    let xy = c.inp.rows(xs, t)
+    let xy = c.inp.mul(xs, t, false)
     let x_part: Vec<f32> = Vec.filled(t * d, 0.0f32)
     let y_gate: Vec<f32> = Vec.filled(t * d, 0.0f32)
     for i in 0u64..t {
@@ -340,15 +340,15 @@ priv fn ZapConv.forward(c: ZapConv, x: [f32], t: u64) -> Vec<f32> needs { std.ta
         }
         out
     })
-    c.out.rows(h, t)
+    c.out.mul(h, t, false)
 }
 
-priv fn zap_conv_of(mut t: Tzf, p: str, dim: u64, kernel: u64) -> ZapConv fails { TzfError } {
+priv fn zap_conv_of(mut t: Tzf, p: str, dim: u64, kernel: u64, ik: i32) -> ZapConv needs { GpuSys } fails { TzfError } {
     ZapConv {
-        inp: qlin(mut t, "$p.in_proj", true)?,
+        inp: klin(mut t, "$p.in_proj", true, ik)?,
         dw_w: zap_vec_n(mut t, "$p.depthwise_conv.weight", dim * kernel)?,
         wm_w: zap_vec_n(mut t, "$p.weighted_mean.weights", dim)?,
-        out: qlin(mut t, "$p.out_proj", true)?,
+        out: klin(mut t, "$p.out_proj", true, ik)?,
         dim: dim,
         kernel: kernel,
     }
@@ -367,7 +367,7 @@ pub struct ZapAttn {
     pub vd: u64
 }
 
-priv fn ZapAttn.forward(a: ZapAttn, x_qkp: [f32], x_vg: [f32], t: u64, dim: u64, basis: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn ZapAttn.forward(a: ZapAttn, x_qkp: [f32], x_vg: [f32], t: u64, dim: u64, basis: [f32]) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
     let h = a.heads
     let qd = a.qd
     let pd = a.pd
@@ -379,7 +379,7 @@ priv fn ZapAttn.forward(a: ZapAttn, x_qkp: [f32], x_vg: [f32], t: u64, dim: u64,
     let nf2 = 2 * ZFREQ
     let xq = x_qkp.to_vec()
     a.in_norm.apply(mut xq, dim)
-    let qkp = a.qkp.rows(xq, t)
+    let qkp = a.qkp.mul(xq, t, false)
     // rel_w_basis = rel_w @ basis.T : (h * pd) x n_lags
     let hp = h * pd
     let rwb: Vec<f32> = Vec.filled(hp * n_lags, 0.0f32)
@@ -390,7 +390,7 @@ priv fn ZapAttn.forward(a: ZapAttn, x_qkp: [f32], x_vg: [f32], t: u64, dim: u64,
             rwb[r * n_lags + lag] = s
         }
     }
-    let vg = a.vg.rows(x_vg, t)
+    let vg = a.vg.mul(x_vg, t, false)
     let v_all: Vec<f32> = Vec.filled(t * vdim, 0.0f32)
     let g_out: Vec<f32> = Vec.filled(t * vdim, 0.0f32)
     for i in 0u64..t {
@@ -438,17 +438,17 @@ priv fn ZapAttn.forward(a: ZapAttn, x_qkp: [f32], x_vg: [f32], t: u64, dim: u64,
         blk
     })
     for i in 0u64..t * vdim { out_v[i] = (out_v[i] + wm[i]) * g_out[i] }
-    a.out.rows(out_v, t)
+    a.out.mul(out_v, t, false)
 }
 
-priv fn zap_attn_of(mut t: Tzf, p: str, dim: u64, heads: u64, qd: u64, pd: u64, vd: u64) -> ZapAttn fails { TzfError } {
+priv fn zap_attn_of(mut t: Tzf, p: str, dim: u64, heads: u64, qd: u64, pd: u64, vd: u64, ik: i32) -> ZapAttn needs { GpuSys } fails { TzfError } {
     ZapAttn {
         in_norm: zap_rms_of(mut t, "$p.in_norm")?,
-        qkp: qlin(mut t, "$p.qkp_in_proj", true)?,
+        qkp: klin(mut t, "$p.qkp_in_proj", true, ik)?,
         rel_w: zap_vec_n(mut t, "$p.rel_pos.weight", heads * pd * 2 * ZFREQ)?,
-        vg: qlin(mut t, "$p.vg_in_proj", true)?,
+        vg: klin(mut t, "$p.vg_in_proj", true, ik)?,
         wm_w: zap_vec_n(mut t, "$p.weighted_mean.weights", heads * vd)?,
-        out: qlin(mut t, "$p.out_proj", true)?,
+        out: klin(mut t, "$p.out_proj", true, ik)?,
         heads: heads,
         qd: qd,
         pd: pd,
@@ -464,7 +464,7 @@ pub struct ZapLayer {
     pub norm: ZapSeqNorm
 }
 
-priv fn ZapLayer.forward(l: ZapLayer, move src: Vec<f32>, t: u64, dim: u64, basis: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn ZapLayer.forward(l: ZapLayer, move src: Vec<f32>, t: u64, dim: u64, basis: [f32]) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
     let orig = src.view_of().to_vec()
     let f1 = l.ff1.forward(src, t)
     zap_add(mut src, f1)
@@ -494,7 +494,7 @@ pub struct ZapStack {
     pub layers: Vec<ZapLayer>
 }
 
-priv fn ZapStack.forward(s: ZapStack, move x_full: Vec<f32>, t_pad: u64, d0: u64) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn ZapStack.forward(s: ZapStack, move x_full: Vec<f32>, t_pad: u64, d0: u64) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
     let t = t_pad / s.ds
     let dim = s.dim
     let src0 = s.proj.rows(x_full, t)
@@ -536,7 +536,7 @@ pub fn ZapEncoder.set_lang(mut m: ZapEncoder, k: u64) {
 }
 
 /// Full-context Zapformer encode: fbank (t x 80) -> (t_out x enc_dim).
-pub fn ZapEncoder.encode(m: ZapEncoder, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+pub fn ZapEncoder.encode(m: ZapEncoder, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { GpuSys, std.tasks.Tasks } {
     if t < 7 || feats.len() < t * 80 || m.lang_vec.len() != m.d0 { return ([], 0) }
     let (e0, tc) = m.embed.forward(feats, t)
     if tc == 0 { return ([], 0) }
@@ -562,7 +562,8 @@ priv fn zap_need(t: Tzf, k: str, lo: i64, hi: i64) -> u64 fails { TzfError } {
     v.to_u64()
 }
 
-pub fn ZapEncoder.load(mut t: Tzf) -> ZapEncoder fails { TzfError } {
+/// `ik`: as `Encoder.load`.
+pub fn ZapEncoder.load(mut t: Tzf, ik: i32) -> ZapEncoder needs { GpuSys } fails { TzfError } {
     let ns = zap_need(t, "n_stacks", 1, 16)?
     let d0 = zap_need(t, "encoder_dim.0", 4, 4096)?
     let out_ds = if t.setting("output_downsampling_factor", 0) == 0 { 2 } else { zap_need(t, "output_downsampling_factor", 1, 16)? }
@@ -601,12 +602,12 @@ pub fn ZapEncoder.load(mut t: Tzf) -> ZapEncoder fails { TzfError } {
             let conv: Option<ZapConv> = .None
             let ff2: Option<ZapFfn> = .None
             if kernel > 0 {
-                conv = .Some(zap_conv_of(mut t, "$p.conv_module", dim, kernel)?)
-                ff2 = .Some(zap_ffn_of(mut t, "$p.feed_forward2")?)
+                conv = .Some(zap_conv_of(mut t, "$p.conv_module", dim, kernel, ik)?)
+                ff2 = .Some(zap_ffn_of(mut t, "$p.feed_forward2", ik)?)
             }
             layers.push(ZapLayer {
-                ff1: zap_ffn_of(mut t, "$p.feed_forward1")?,
-                attn: zap_attn_of(mut t, "$p.self_attn", dim, heads, qd, pd, vd)?,
+                ff1: zap_ffn_of(mut t, "$p.feed_forward1", ik)?,
+                attn: zap_attn_of(mut t, "$p.self_attn", dim, heads, qd, pd, vd, ik)?,
                 conv: conv,
                 ff2: ff2,
                 norm: zap_seq_of(mut t, "$p.norm")?,
@@ -634,9 +635,9 @@ pub fn ZapEncoder.load(mut t: Tzf) -> ZapEncoder fails { TzfError } {
 /// Zipformer2 or Zapformer encoder selected from the pack header.
 pub struct SpeechEnc { pub zip: Option<Encoder>, pub zap: Option<ZapEncoder> }
 
-/// `ik`: as `Encoder.load`; Zapformer layers keep the f32 products for now.
+/// `ik`: as `Encoder.load`.
 pub fn SpeechEnc.load(mut t: Tzf, ik: i32) -> SpeechEnc needs { GpuSys } fails { TzfError } {
-    if is_zap(t) { return SpeechEnc { zip: .None, zap: .Some(ZapEncoder.load(mut t)?) } }
+    if is_zap(t) { return SpeechEnc { zip: .None, zap: .Some(ZapEncoder.load(mut t, ik)?) } }
     SpeechEnc { zip: .Some(Encoder.load(mut t, ik)?), zap: .None }
 }
 

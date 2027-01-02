@@ -122,7 +122,7 @@ priv fn Linear.rows_act(l: Linear, x: [f32], rows: u64, swoosh: bool) -> Vec<f32
 
 /// `rows` (`swoosh`: and swoosh_l) for the encoder's layers: the x86 integer kernels when `l` is in their layout
 /// (`Linear.panels`), else `rows_act`.
-priv fn Linear.mul(l: Linear, x: [f32], rows: u64, swoosh: bool) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
+pub fn Linear.mul(l: Linear, x: [f32], rows: u64, swoosh: bool) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
     if l.ik > 0 { return l.rows_q(x, rows, swoosh) }
     l.rows_act(x, rows, swoosh)
 }
