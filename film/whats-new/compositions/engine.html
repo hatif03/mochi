@@ -1,0 +1,166 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      font-family: "Inter", sans-serif;
+    }
+    #engine-in {
+      position: absolute;
+      inset: 0;
+    }
+    #engine-head {
+      position: absolute;
+      left: 192px;
+      top: 118px;
+      width: 1536px;
+      height: 88px;
+      font-weight: 900;
+      font-size: 72px;
+      line-height: 88px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .glabel {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      height: 40px;
+      font-weight: 700;
+      font-size: 30px;
+      line-height: 40px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .who {
+      position: absolute;
+      left: 192px;
+      width: 210px;
+      height: 56px;
+      font-weight: 800;
+      font-size: 40px;
+      line-height: 56px;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .who.now {
+      color: var(--rice, #fbf7f0);
+    }
+    .bar {
+      position: absolute;
+      left: 432px;
+      height: 52px;
+      border-radius: 8px;
+      transform-origin: 0 50%;
+    }
+    .bar.old {
+      background: rgba(251, 247, 240, 0.3);
+    }
+    .bar.now {
+      background: var(--rice, #fbf7f0);
+    }
+    .val {
+      position: absolute;
+      width: 260px;
+      height: 56px;
+      font-weight: 800;
+      font-size: 44px;
+      line-height: 56px;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .val.now {
+      font-weight: 900;
+      color: var(--rice, #fbf7f0);
+    }
+    #engine-foot {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 900px;
+      height: 48px;
+      font-weight: 700;
+      font-size: 32px;
+      line-height: 48px;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+  </style>
+  <div id="root" data-composition-id="engine" data-width="1920" data-height="1080">
+    <div id="engine-in">
+      <div id="engine-head">Same laptop, since 0.3.0</div>
+
+      <div id="engine-g1" class="glabel" style="top: 300px">5.4-second English clip · engine time, warm</div>
+      <div id="engine-w1a" class="who" style="top: 352px">0.3.0</div>
+      <div id="engine-b1a" class="bar old" style="top: 354px"></div>
+      <div id="engine-v1a" class="val" style="top: 352px">1.89 s</div>
+      <div id="engine-w1b" class="who now" style="top: 428px">Today</div>
+      <div id="engine-b1b" class="bar now" style="top: 430px"></div>
+      <div id="engine-v1b" class="val now" style="top: 428px">0.63 s</div>
+
+      <div id="engine-g2" class="glabel" style="top: 568px">Engine memory, one pack loaded</div>
+      <div id="engine-w2a" class="who" style="top: 620px">0.3.0</div>
+      <div id="engine-b2a" class="bar old" style="top: 622px"></div>
+      <div id="engine-v2a" class="val" style="top: 620px">292 MB</div>
+      <div id="engine-w2b" class="who now" style="top: 696px">Today</div>
+      <div id="engine-b2b" class="bar now" style="top: 698px"></div>
+      <div id="engine-v2b" class="val now" style="top: 696px">115 MB</div>
+
+      <!-- docs/METRICS.md L137: the machine each number came from, on screen with it. -->
+      <div id="engine-foot">HP Laptop 14s · Core i5-1235U · Windows 11 · the same hour, alternating runs</div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- The numbers (docs/METRICS.md L137): medians over the alternating runs ----
+      const TIME = { old: 1887, now: 627 }; // ms, English clip, warm
+      const MEM = { old: 292, now: 115 }; // MB, engine peak with en-ru-uk loaded
+      const MAX = 1000; // px: each 0.3.0 bar; today's bar is drawn to the same scale
+      // ---- End of the numbers ----
+      const px = (n) => `${n}px`;
+      const lay = (bar, val, w) => {
+        document.querySelector(bar).style.width = px(w);
+        document.querySelector(val).style.left = px(432 + w + 28);
+      };
+      lay("#engine-b1a", "#engine-v1a", MAX);
+      lay("#engine-b1b", "#engine-v1b", Math.round((MAX * TIME.now) / TIME.old));
+      lay("#engine-b2a", "#engine-v2a", MAX);
+      lay("#engine-b2b", "#engine-v2b", Math.round((MAX * MEM.now) / MEM.old));
+
+      const blurIn = (sel, t) =>
+        tl.fromTo(sel, { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power2.out" }, t);
+      const grow = (sel, t) => tl.fromTo(sel, { scaleX: 0 }, { scaleX: 1, duration: 0.9, ease: "power3.out" }, t);
+      const land = (sel, t) =>
+        tl.fromTo(sel, { opacity: 0, x: -12 }, { opacity: 1, x: 0, duration: 0.2, ease: "power2.out" }, t);
+
+      blurIn("#engine-head", 0.02);
+      blurIn("#engine-foot", 0.5);
+      blurIn("#engine-g1", 0.35);
+      blurIn("#engine-w1a", 0.45);
+      grow("#engine-b1a", 0.5);
+      land("#engine-v1a", 1.2);
+      blurIn("#engine-w1b", 0.95);
+      grow("#engine-b1b", 1.0);
+      land("#engine-v1b", 1.55);
+      blurIn("#engine-g2", 1.9);
+      blurIn("#engine-w2a", 2.0);
+      grow("#engine-b2a", 2.05);
+      land("#engine-v2a", 2.75);
+      blurIn("#engine-w2b", 2.5);
+      grow("#engine-b2b", 2.55);
+      land("#engine-v2b", 3.1);
+
+      // Whip out to the left; the Settings page comes in from the right.
+      tl.fromTo("#engine-in", { x: 0 }, { x: -2400, duration: 0.3, ease: "power3.in", immediateRender: false }, 5.7);
+
+      window.__timelines["engine"] = tl;
+    })();
+  </script>
+</template>

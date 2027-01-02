@@ -1,0 +1,93 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      font-family: "Inter", sans-serif;
+    }
+    #update-in {
+      position: absolute;
+      inset: 0;
+    }
+    #update-block {
+      position: absolute;
+      left: 192px;
+      top: 0;
+      width: 1536px;
+      height: 1080px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .label {
+      font-weight: 700;
+      font-size: 30px;
+      line-height: 40px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .big {
+      margin-top: 12px;
+      font-weight: 900;
+      font-size: 92px;
+      line-height: 108px;
+      letter-spacing: -0.03em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .line {
+      font-weight: 800;
+      font-size: 52px;
+      line-height: 68px;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    #update-l3 {
+      margin-top: 44px;
+      color: var(--rice-soft, #eccdd1);
+    }
+    #update-l4 {
+      color: var(--rice, #fbf7f0);
+    }
+    /* The end card's ground rises over the frame. */
+    #update-rice {
+      position: absolute;
+      inset: 0;
+      background: var(--rice, #fbf7f0);
+    }
+  </style>
+  <div id="root" data-composition-id="update" data-width="1920" data-height="1080">
+    <div id="update-in">
+      <!-- docs/INSTALL.md: "Settings → About → Check for updates asks GitHub for the newest release. Mochi never checks
+           on its own." Windows, installed: "keeps it only if its SHA-256 is the one GitHub lists" (METRICS L127). -->
+      <div id="update-block" lang="en" dir="ltr">
+        <div id="update-l1" class="label">Settings → About</div>
+        <div id="update-l2" class="big">Check for updates</div>
+        <div id="update-l3" class="line">Mochi asks GitHub only when you do.</div>
+        <div id="update-l4" class="line">On Windows, one click, SHA-256 checked.</div>
+      </div>
+    </div>
+    <div id="update-rice" data-layout-allow-overflow></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // In from the right, as the numbers whip out to the left.
+      tl.fromTo("#update-in", { x: 2200 }, { x: 0, duration: 0.6, ease: "expo.out" }, 0);
+      const blurIn = (sel, t) =>
+        tl.fromTo(sel, { opacity: 0, y: 12, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.22, ease: "power2.out" }, t);
+      blurIn("#update-l3", 1.1);
+      blurIn("#update-l4", 1.6);
+      // The end card's rice rises over the frame.
+      tl.fromTo("#update-rice", { y: 1080 }, { y: 0, duration: 0.45, ease: "power3.inOut" }, 3.95);
+
+      window.__timelines["update"] = tl;
+    })();
+  </script>
+</template>

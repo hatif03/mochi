@@ -1,0 +1,80 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      font-family: "Inter", sans-serif;
+    }
+    #paste-in {
+      position: absolute;
+      inset: 0;
+    }
+    #paste-block {
+      position: absolute;
+      left: 192px;
+      top: 0;
+      width: 1536px;
+      height: 1080px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .big {
+      font-weight: 900;
+      font-size: 92px;
+      line-height: 108px;
+      letter-spacing: -0.03em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .then {
+      margin-top: 44px;
+      font-weight: 800;
+      font-size: 52px;
+      line-height: 68px;
+      letter-spacing: -0.01em;
+      color: var(--rice-soft, #eccdd1);
+      white-space: nowrap;
+    }
+    .kinds {
+      font-weight: 800;
+      font-size: 52px;
+      line-height: 68px;
+      letter-spacing: -0.01em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .kinds .k {
+      display: inline-block;
+    }
+  </style>
+  <div id="root" data-composition-id="paste" data-width="1920" data-height="1080">
+    <div id="paste-in" data-layout-allow-overflow>
+      <div id="paste-block" lang="en" dir="ltr">
+        <!-- README.md, Privacy: "your whole clipboard is put back afterwards: images, formatting and copied files too" -->
+        <div id="paste-l1" class="big">Pasted where you’re typing.</div>
+        <div id="paste-l2" class="then">Then what you had copied comes back:</div>
+        <div id="paste-l3" class="kinds"><span class="k">images,</span> <span class="k">formatting</span> <span class="k">and</span> <span class="k">copied</span> <span class="k">files</span> <span class="k">too.</span></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // In from the right, as the History page whips out to the left.
+      tl.fromTo("#paste-in", { x: 2200 }, { x: 0, duration: 0.6, ease: "expo.out" }, 0);
+      tl.fromTo("#paste-l2", { opacity: 0, y: 12, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.22, ease: "power2.out" }, 0.9);
+      document.querySelectorAll("#paste-l3 .k").forEach((el, i) =>
+        tl.fromTo(el, { opacity: 0, y: 12, filter: "blur(6px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.18, ease: "power2.out" }, 1.35 + i * 0.09),
+      );
+      // A soft cut on the same ground: the lines rise away as the engine's numbers come in.
+      tl.fromTo("#paste-block", { opacity: 1, y: 0, filter: "blur(0px)" }, { opacity: 0, y: -40, filter: "blur(8px)", duration: 0.25, ease: "power2.in", immediateRender: false }, 3.95);
+
+      window.__timelines["paste"] = tl;
+    })();
+  </script>
+</template>
