@@ -21,7 +21,7 @@ We will acknowledge the report and work on a fix before any public write-up.
 
 - Dictation audio stays on the machine
 - Transcripts are pasted locally
-- Language packs download over HTTPS from Hugging Face when the user adds a language
+- Language packs download over HTTPS from Hugging Face when the user adds a language, from one fixed commit of `TelegramMessenger/TinyASR`. Each file must match the SHA-256 that `app/catalog.blood` (or `app/fetch.blood`, for the shared files) gives for it, or it is not saved
 - There is no account and no default telemetry
 
 ## Download safety

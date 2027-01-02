@@ -141,7 +141,7 @@ Our demos use a custom server, [IFM](https://docs.ifm.ai/): Server `https://api.
 
 ## Privacy
 
-- **During setup:** the language packs you pick download from Hugging Face. Nothing is uploaded.
+- **During setup:** the language packs you pick download from Hugging Face, from one fixed commit, and each must match its SHA-256 before Mochi unpacks it. Nothing is uploaded.
 - **Checked when Mochi is built:** the code that runs the window, the talk key, the microphone, transcription and paste has no network access in its Blood effect rows, so a network call there does not compile. The engine has no dependencies and links no network library. [scripts/check-offline.sh](scripts/check-offline.sh) checks both on every change in CI. Only the download commands (`mochi fetch`, `mochi helpers`) can use the network, plus `mochi polish` when you turn on AI formatting.
 - **AI formatting, if you turn it on:** `mochi polish` sends the text to your server through the system's `curl` (part of Windows 10 and later, and of macOS). The request, key included, reaches curl on its standard input, never its command line.
 - **While you dictate:** the microphone is on only while Mochi is listening. While you talk, each new half second is written to Mochi's folder for the engine and deleted once it has read it; the whole clip goes the same way after you let go. A clip left behind by a crash is deleted at the next start.

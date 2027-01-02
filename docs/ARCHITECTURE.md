@@ -78,7 +78,7 @@ Audio contract from the tinyasr skill: mono float32, 16 kHz, samples in [-1, 1].
 ## Language manager
 
 - Catalog: [LANGUAGES.md](LANGUAGES.md)
-- Download: Hugging Face `TelegramMessenger/TinyASR`, gunzip `.tzf.gz`
+- Download: Hugging Face `TelegramMessenger/TinyASR` at the commit in `HF_BASE` (`app/fetch.blood`), each `.tzf.gz` checked against its SHA-256 from the catalog (the file's Git LFS id at that commit), then gunzipped
 - Shared files: `silero_vad.onnx`, `tinylid.bin`, `tinypar.tpar`
 - Resident set: one pack at a time unless the user pins more
 - Auto language: tinylid on VAD speech, candidates = installed codes only, first 30 s
