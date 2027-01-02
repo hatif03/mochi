@@ -120,6 +120,60 @@ priv fn Linear.rows_act(l: Linear, x: [f32], rows: u64, swoosh: bool) -> Vec<f32
     y
 }
 
+/// `rows` (`swoosh`: and swoosh_l) for the encoder's layers: the x86 integer kernels when `l` is in their layout
+/// (`Linear.panels`), else `rows_act`.
+priv fn Linear.mul(l: Linear, x: [f32], rows: u64, swoosh: bool) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
+    if l.ik > 0 { return l.rows_q(x, rows, swoosh) }
+    l.rows_act(x, rows, swoosh)
+}
+
+/// `rows_act` on the x86 integer kernels (int8_x86.c), TinyASR's arithmetic: the rows quantized to int8 once (a
+/// scale per row and QG inputs), then tiles as in `rows_act`, a block of rows by whole panels of 8 outputs each,
+/// exact integer sums per group and the same float steps. Every kernel level gives the same bits.
+priv fn Linear.rows_q(l: Linear, x: [f32], rows: u64, swoosh: bool) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
+    if rows == 0 { return [] }
+    let k = l.n_in
+    let ng = k / QG
+    let aq: Vec<i8> = Vec.filled(rows * k, 0)
+    let sa: Vec<f32> = Vec.filled(rows * ng, 0.0)
+    let su: Vec<i32> = Vec.filled(rows * ng, 0)
+    let rq = GpuSys.tb_i8_quant(l.ik, x[0..rows * k], rows, k, QG, mut aq, mut sa, mut su)
+    assert rq == 0
+    let nr = (rows + TILE_ROWS - 1) / TILE_ROWS
+    let rb = (rows + nr - 1) / nr
+    let np = (l.n_out + 7) / 8
+    let want = 4 * std.tasks.Tasks.width()
+    let split = std.num.clamp((want + nr - 1) / nr, 1, np)
+    let pb = (np + split - 1) / split
+    let no = (np + pb - 1) / pb
+    let ob = pb * 8
+    let i4: i32 = if l.i4 { 1 } else { 0 }
+    let tiles: Vec<u64> = []
+    for t in 0u64..nr * no { tiles.push(t) }
+    let parts = std.tasks.par_map_dynamic(tiles, 1, |t| {
+        let r0 = t / no * rb
+        let r1 = std.num.min(r0 + rb, rows)
+        let jp0 = t % no * pb
+        let jp1 = std.num.min(jp0 + pb, np)
+        let w = std.num.min(jp1 * 8, l.n_out) - jp0 * 8
+        let out: Vec<f32> = Vec.filled((r1 - r0) * w, 0.0)
+        let rc = GpuSys.tb_i8_gemm(l.ik, i4, aq, sa, su, r0, r1, k, QG, l.q, l.qs, l.b, jp0, jp1, l.n_out, mut out)
+        assert rc == 0
+        if swoosh { for i in 0u64..out.len() { out[i] = swoosh_l(out[i]) } }
+        out
+    })
+    let y: Vec<f32> = Vec.filled(rows * l.n_out, 0.0)
+    std.tasks.par_for_chunks_mut(mut y, rb * l.n_out, |b, ys| {
+        for j in 0u64..no {
+            let p = parts[b * no + j]
+            let o0 = j * ob
+            let w = p.len() / (ys.len() / l.n_out)
+            for i in 0u64..p.len() { ys[i / w * l.n_out + o0 + i % w] = p[i] }
+        }
+    })
+    y
+}
+
 /// BiasNorm: x * exp(log_scale) / rms(x - bias), per row.
 pub struct BiasNorm { pub bias: Vec<f32>, pub scale: f32 }
 
@@ -167,24 +221,24 @@ pub fn rel_pe(v: f32, dim: u64) -> Vec<f32> {
 
 pub struct FeedForward { pub inp: Linear, pub out: Linear }
 
-priv fn FeedForward.add_to(f: FeedForward, mut x: Vec<f32>, t: u64) needs { std.tasks.Tasks } {
-    let h = f.inp.rows_act(x, t, true)
-    let o = f.out.rows(h, t)
+priv fn FeedForward.add_to(f: FeedForward, mut x: Vec<f32>, t: u64) needs { GpuSys, std.tasks.Tasks } {
+    let h = f.inp.mul(x, t, true)
+    let o = f.out.mul(h, t, false)
     add_into(mut x, o)
 }
 
 pub struct AttnWeights { pub in_proj: Linear, pub pos: Linear, pub heads: u64, pub qd: u64, pub pd: u64 }
 
 /// Attention weights heads x t x t (full context, nothing masked); `pe` = encodings of relative positions -(t-1)..=t-1.
-priv fn AttnWeights.apply(a: AttnWeights, x: [f32], t: u64, pe: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+priv fn AttnWeights.apply(a: AttnWeights, x: [f32], t: u64, pe: [f32]) -> Vec<f32> needs { GpuSys, std.tasks.Tasks } {
     let h = a.heads
     let qd = a.qd
     let pd = a.pd
-    let y = a.in_proj.rows(x, t)
+    let y = a.in_proj.mul(x, t, false)
     let w = y.len() / t
     let qdim = h * qd
     let np = 2 * t - 1
-    let p = a.pos.rows(pe, np)
+    let p = a.pos.mul(pe, np, false)
     // Block k: head k / nb, rows 16 (k % nb) onwards. Every core busy, not one per head.
     let nb = (t + 15) / 16
     par_rows(h * nb, 1, |k| {
@@ -236,19 +290,19 @@ priv fn weighted(wts: [f32], heads: u64, t: u64, v: [f32], d: u64) -> Vec<f32> n
 
 pub struct SelfAttn { pub inp: Linear, pub out: Linear, pub heads: u64 }
 
-priv fn SelfAttn.add_to(s: SelfAttn, mut x: Vec<f32>, t: u64, wts: [f32]) needs { std.tasks.Tasks } {
-    let v = s.inp.rows(x, t)
+priv fn SelfAttn.add_to(s: SelfAttn, mut x: Vec<f32>, t: u64, wts: [f32]) needs { GpuSys, std.tasks.Tasks } {
+    let v = s.inp.mul(x, t, false)
     let d = s.inp.n_out / s.heads
     let o = weighted(wts, s.heads, t, v, d)
-    let y = s.out.rows(o, t)
+    let y = s.out.mul(o, t, false)
     add_into(mut x, y)
 }
 
 pub struct NonlinAttn { pub inp: Linear, pub out: Linear, pub hid: u64 }
 
-priv fn NonlinAttn.add_to(n: NonlinAttn, mut x: Vec<f32>, t: u64, wts: [f32]) needs { std.tasks.Tasks } {
+priv fn NonlinAttn.add_to(n: NonlinAttn, mut x: Vec<f32>, t: u64, wts: [f32]) needs { GpuSys, std.tasks.Tasks } {
     let hid = n.hid
-    let z = n.inp.rows(x, t)
+    let z = n.inp.mul(x, t, false)
     let xs = par_rows(t, 16, |r0| {
         let r1 = if r0 + 16 < t { r0 + 16 } else { t }
         let out: Vec<f32> = Vec.with_capacity((r1 - r0) * hid)
@@ -261,7 +315,7 @@ priv fn NonlinAttn.add_to(n: NonlinAttn, mut x: Vec<f32>, t: u64, wts: [f32]) ne
     for i in 0u64..t {
         for c in 0u64..hid { o[i * hid + c] = o[i * hid + c] * z[i * 3 * hid + 2 * hid + c] }
     }
-    let y = n.out.rows(o, t)
+    let y = n.out.mul(o, t, false)
     add_into(mut x, y)
 }
 
@@ -279,12 +333,12 @@ pub struct ConvMod {
     pub kernel: u64
 }
 
-priv fn ConvMod.add_to(m: ConvMod, mut x: Vec<f32>, t: u64) needs { std.tasks.Tasks } {
+priv fn ConvMod.add_to(m: ConvMod, mut x: Vec<f32>, t: u64) needs { GpuSys, std.tasks.Tasks } {
     let d = m.dim
     let k = m.kernel
     let lp = k / 2
     let half = lp + 1
-    let z = m.inp.rows(x, t)
+    let z = m.inp.mul(x, t, false)
     let g = par_rows(t, 16, |r0| {
         let r1 = if r0 + 16 < t { r0 + 16 } else { t }
         let out: Vec<f32> = Vec.with_capacity((r1 - r0) * d)
@@ -321,7 +375,7 @@ priv fn ConvMod.add_to(m: ConvMod, mut x: Vec<f32>, t: u64) needs { std.tasks.Ta
         }
         out
     })
-    let y = m.out.rows(yo, t)
+    let y = m.out.mul(yo, t, false)
     add_into(mut x, y)
 }
 
@@ -340,7 +394,7 @@ pub struct Layer {
     pub byp_mid: Vec<f32>
 }
 
-priv fn Layer.forward(l: Layer, mut x: Vec<f32>, t: u64, pe: [f32]) needs { std.tasks.Tasks } {
+priv fn Layer.forward(l: Layer, mut x: Vec<f32>, t: u64, pe: [f32]) needs { GpuSys, std.tasks.Tasks } {
     let orig = x.clone()
     let w = l.attn.apply(x, t, pe)
     l.ff1.add_to(mut x, t)
@@ -373,7 +427,7 @@ priv fn downsample(x: [f32], t: u64, d: u64, w: [f32]) -> (Vec<f32>, u64) {
     (out, dt)
 }
 
-priv fn run_layers(layers: [Layer], mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
+priv fn run_layers(layers: [Layer], mut x: Vec<f32>, t: u64, pos_dim: u64) needs { GpuSys, std.tasks.Tasks } {
     let np = 2 * t - 1
     let pe: Vec<f32> = Vec.with_capacity(np * pos_dim)
     for n in 0u64..np {
@@ -383,7 +437,7 @@ priv fn run_layers(layers: [Layer], mut x: Vec<f32>, t: u64, pos_dim: u64) needs
     for l in layers { l.forward(mut x, t, pe) }
 }
 
-priv fn Stack.forward(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { std.tasks.Tasks } {
+priv fn Stack.forward(s: Stack, mut x: Vec<f32>, t: u64, pos_dim: u64) needs { GpuSys, std.tasks.Tasks } {
     let d = s.dim
     if s.ds == 1 {
         run_layers(s.layers, mut x, t, pos_dim)
@@ -542,7 +596,7 @@ pub fn Encoder.set_lang(mut m: Encoder, k: u64) {
 }
 
 /// Full-context encoder output (25 Hz frames x 512) for fbank features (t x 80), language 0.
-pub fn Encoder.encode(m: Encoder, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+pub fn Encoder.encode(m: Encoder, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { GpuSys, std.tasks.Tasks } {
     let (e, tc) = m.embed.forward(feats, t)
     let d0 = m.stacks[0].dim
     for i in 0u64..tc { for c in 0u64..d0 { e[i * d0 + c] += m.lang_vec[c] } }
@@ -597,7 +651,7 @@ priv fn lin(mut t: Tzf, k: str, bias: bool) -> Linear fails { TzfError } {
     let n_out = w.dims[0]
     let n_in = w.data.len() / n_out
     let b: Vec<f32> = if bias { t.take("$k.bias")?.data } else { [] }
-    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: [], qs: [] }
+    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: [], qs: [], ik: 0, i4: false }
 }
 
 /// A layer's matrix, kept as integers when the file has it so (`Tzf.take_q`). Used only through `Linear.rows`.
@@ -608,6 +662,11 @@ priv fn qlin(mut t: Tzf, k: str, bias: bool) -> Linear fails { TzfError } {
     Linear.from_q(w, b)
 }
 
+/// `qlin`, in the layout of the x86 integer kernels of level `ik` when that is above 0 (`Linear.mul`).
+priv fn klin(mut t: Tzf, k: str, bias: bool, ik: i32) -> Linear needs { GpuSys } fails { TzfError } {
+    Linear.panels(qlin(mut t, k, bias)?, ik)
+}
+
 priv fn vec_of(mut t: Tzf, k: str) -> Vec<f32> fails { TzfError } { t.take(k)?.data }
 
 priv fn norm_of(mut t: Tzf, k: str) -> BiasNorm fails { TzfError } {
@@ -615,25 +674,26 @@ priv fn norm_of(mut t: Tzf, k: str) -> BiasNorm fails { TzfError } {
     BiasNorm { bias: t.take("$k.bias")?.data, scale: std.f32.exp(ls[0]) }
 }
 
-priv fn ff_of(mut t: Tzf, p: str) -> FeedForward fails { TzfError } {
-    FeedForward { inp: qlin(mut t, "$p.in_proj", true)?, out: qlin(mut t, "$p.out_proj", true)? }
+priv fn ff_of(mut t: Tzf, p: str, ik: i32) -> FeedForward needs { GpuSys } fails { TzfError } {
+    FeedForward { inp: klin(mut t, "$p.in_proj", true, ik)?, out: klin(mut t, "$p.out_proj", true, ik)? }
 }
 
-priv fn conv_of(mut t: Tzf, p: str, dim: u64, kernel: u64) -> ConvMod fails { TzfError } {
+priv fn conv_of(mut t: Tzf, p: str, dim: u64, kernel: u64, ik: i32) -> ConvMod needs { GpuSys } fails { TzfError } {
     ConvMod {
-        inp: qlin(mut t, "$p.in_proj", true)?,
+        inp: klin(mut t, "$p.in_proj", true, ik)?,
         causal_w: vec_of(mut t, "$p.depthwise_conv.causal_conv.weight")?,
         causal_b: vec_of(mut t, "$p.depthwise_conv.causal_conv.bias")?,
         chunk_w: vec_of(mut t, "$p.depthwise_conv.chunkwise_conv.weight")?,
         chunk_b: vec_of(mut t, "$p.depthwise_conv.chunkwise_conv.bias")?,
         scale: vec_of(mut t, "$p.depthwise_conv.chunkwise_conv_scale")?,
-        out: qlin(mut t, "$p.out_proj", true)?,
+        out: klin(mut t, "$p.out_proj", true, ik)?,
         dim: dim,
         kernel: kernel,
     }
 }
 
-pub fn Encoder.load(mut t: Tzf) -> Encoder fails { TzfError } {
+/// `ik`: the x86 integer kernel level for the layers' matrices (`int8_level`), or 0 for the f32 products.
+pub fn Encoder.load(mut t: Tzf, ik: i32) -> Encoder needs { GpuSys } fails { TzfError } {
     let ns = t.setting("n_stacks", 0).to_u64()
     let pos_dim = t.setting("pos_dim", 0).to_u64()
     if ns == 0 || pos_dim == 0 { fail TzfError { message: "model file: not a Zipformer2 encoder" } }
@@ -652,24 +712,24 @@ pub fn Encoder.load(mut t: Tzf) -> Encoder fails { TzfError } {
             let p = "$base.layers.$l"
             layers.push(Layer {
                 attn: AttnWeights {
-                    in_proj: qlin(mut t, "$p.self_attn_weights.in_proj", true)?,
-                    pos: qlin(mut t, "$p.self_attn_weights.linear_pos", false)?,
+                    in_proj: klin(mut t, "$p.self_attn_weights.in_proj", true, ik)?,
+                    pos: klin(mut t, "$p.self_attn_weights.linear_pos", false, ik)?,
                     heads: heads,
                     qd: qd,
                     pd: pd,
                 },
-                ff1: ff_of(mut t, "$p.feed_forward1")?,
-                ff2: ff_of(mut t, "$p.feed_forward2")?,
-                ff3: ff_of(mut t, "$p.feed_forward3")?,
+                ff1: ff_of(mut t, "$p.feed_forward1", ik)?,
+                ff2: ff_of(mut t, "$p.feed_forward2", ik)?,
+                ff3: ff_of(mut t, "$p.feed_forward3", ik)?,
                 nonlin: NonlinAttn {
-                    inp: qlin(mut t, "$p.nonlin_attention.in_proj", true)?,
-                    out: qlin(mut t, "$p.nonlin_attention.out_proj", true)?,
+                    inp: klin(mut t, "$p.nonlin_attention.in_proj", true, ik)?,
+                    out: klin(mut t, "$p.nonlin_attention.out_proj", true, ik)?,
                     hid: 3 * dim / 4,
                 },
-                sa1: SelfAttn { inp: qlin(mut t, "$p.self_attn1.in_proj", true)?, out: qlin(mut t, "$p.self_attn1.out_proj", true)?, heads: heads },
-                sa2: SelfAttn { inp: qlin(mut t, "$p.self_attn2.in_proj", true)?, out: qlin(mut t, "$p.self_attn2.out_proj", true)?, heads: heads },
-                conv1: conv_of(mut t, "$p.conv_module1", dim, kernel)?,
-                conv2: conv_of(mut t, "$p.conv_module2", dim, kernel)?,
+                sa1: SelfAttn { inp: klin(mut t, "$p.self_attn1.in_proj", true, ik)?, out: klin(mut t, "$p.self_attn1.out_proj", true, ik)?, heads: heads },
+                sa2: SelfAttn { inp: klin(mut t, "$p.self_attn2.in_proj", true, ik)?, out: klin(mut t, "$p.self_attn2.out_proj", true, ik)?, heads: heads },
+                conv1: conv_of(mut t, "$p.conv_module1", dim, kernel, ik)?,
+                conv2: conv_of(mut t, "$p.conv_module2", dim, kernel, ik)?,
                 norm: norm_of(mut t, "$p.norm")?,
                 byp: vec_of(mut t, "$p.bypass.bypass_scale")?,
                 byp_mid: vec_of(mut t, "$p.bypass_mid.bypass_scale")?,
@@ -704,5 +764,65 @@ pub fn Encoder.load(mut t: Tzf) -> Encoder fails { TzfError } {
         lang_rows: le,
         n_langs: n_langs,
         pos_dim: pos_dim,
+    }
+}
+
+test "the x86 integer kernels: one answer at every level and tile, close to the f32 product" {
+    provide { GpuSys } {
+        provide { std.tasks.PoolTasks } {
+            // 203 outputs: 26 panels of 8, the last padded; 150 rows: three row tiles; 192 inputs: three groups
+            let n: u64 = 203
+            let k: u64 = 192
+            let rows: u64 = 150
+            let ng = k / QG
+            let x: Vec<f32> = []
+            for i in 0u64..rows * k { x.push(((i * 53 + 7) % 201).to_f32() / 50.0 - 2.0) }
+            for i in 3 * k..3 * k + QG { x[i] = 0.0 }
+            let b: Vec<f32> = []
+            for i in 0u64..n { b.push(i.to_f32() * 0.01 - 1.0) }
+            for wide in [false, true] {
+                let q: Vec<i8> = []
+                for i in 0u64..n * k {
+                    let c: i64 = if wide { ((i * 37 + 11) % 255).to_i64() - 127 } else { ((i * 7 + 3) % 16).to_i64() - 8 }
+                    q.push(c.to_i8())
+                }
+                let qs: Vec<f32> = []
+                for i in 0u64..n * ng { qs.push(0.01 + (i % 5).to_f32() * 0.003) }
+                let lr = Linear { w: [], b: b.clone(), n_out: n, n_in: k, q: q.clone(), qs: qs.clone(), ik: 0, i4: false }
+                let l0 = Linear { w: [], b: b.clone(), n_out: n, n_in: k, q: q, qs: qs, ik: 0, i4: false }
+                let lp = Linear.panels(move l0, 1)
+                assert lp.ik == 1 && lp.i4 == !wide
+                let r0: Vec<f32> = Vec.filled(k, 0.0)
+                let r1: Vec<f32> = Vec.filled(k, 0.0)
+                for o in 0u64..n {
+                    lr.row_into(o, mut r0, 0)
+                    lp.row_into(o, mut r1, 0)
+                    for i in 0u64..k { assert r0[i].to_bits() == r1[i].to_bits() }
+                }
+                // the scalar C kernel in one call: close to the f32 product
+                let aq: Vec<i8> = Vec.filled(rows * k, 0)
+                let sa: Vec<f32> = Vec.filled(rows * ng, 0.0)
+                let su: Vec<i32> = Vec.filled(rows * ng, 0)
+                assert GpuSys.tb_i8_quant(0, x, rows, k, QG, mut aq, mut sa, mut su) == 0
+                let one: Vec<f32> = Vec.filled(rows * n, 0.0)
+                let i4: i32 = if wide { 0 } else { 1 }
+                assert GpuSys.tb_i8_gemm(0, i4, aq, sa, su, 0, rows, k, QG, lp.q, lp.qs, lp.b, 0, (n + 7) / 8, n, mut one) == 0
+                let want = lr.rows_act(x, rows, false)
+                let peak: f32 = 0.0
+                let err: f32 = 0.0
+                for i in 0u64..rows * n {
+                    peak = std.num.max(peak, std.f32.abs(want[i]))
+                    err = std.num.max(err, std.f32.abs(one[i] - want[i]))
+                }
+                assert peak > 1.0 && err < 0.01 * peak
+                // every level this CPU has, in parallel tiles, with swoosh: the same bits
+                for lv in 1..=int8_level() {
+                    lp.ik = lv
+                    let got = lp.mul(x, rows, true)
+                    assert got.len() == rows * n
+                    for i in 0u64..rows * n { assert got[i].to_bits() == swoosh_l(one[i]).to_bits() }
+                }
+            }
+        }
     }
 }

@@ -68,7 +68,7 @@ priv fn zap_lin(mut t: Tzf, k: str, bias: bool) -> Linear fails { TzfError } {
     if n_out == 0 { fail TzfError { message: "model file: $k.weight is empty" } }
     let n_in = w.data.len() / n_out
     let b: Vec<f32> = if bias { t.take("$k.bias")?.data } else { [] }
-    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: [], qs: [] }
+    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: [], qs: [], ik: 0, i4: false }
 }
 
 priv fn zap_vec(mut t: Tzf, k: str) -> Vec<f32> fails { TzfError } { t.take(k)?.data }
@@ -590,8 +590,8 @@ pub fn ZapEncoder.load(mut t: Tzf) -> ZapEncoder fails { TzfError } {
         for r in 0u64..dim {
             for c in 0u64..full_dim { pwt[c * dim + r] = pw.data[r * full_dim + c] }
         }
-        let proj = Linear { w: pw.data, b: [], n_out: dim, n_in: full_dim, q: [], qs: [] }
-        let proj_t = Linear { w: pwt, b: [], n_out: full_dim, n_in: dim, q: [], qs: [] }
+        let proj = Linear { w: pw.data, b: [], n_out: dim, n_in: full_dim, q: [], qs: [], ik: 0, i4: false }
+        let proj_t = Linear { w: pwt, b: [], n_out: full_dim, n_in: dim, q: [], qs: [], ik: 0, i4: false }
         let input_scale = zap_scalar(mut t, "$base.input_scale")?
         if !std.f32.is_finite(input_scale) { fail TzfError { message: "model file: $base.input_scale is not finite" } }
         let residual_scales = zap_vec_n(mut t, "$base.residual_scales", nl + 1)?
@@ -634,9 +634,10 @@ pub fn ZapEncoder.load(mut t: Tzf) -> ZapEncoder fails { TzfError } {
 /// Zipformer2 or Zapformer encoder selected from the pack header.
 pub struct SpeechEnc { pub zip: Option<Encoder>, pub zap: Option<ZapEncoder> }
 
-pub fn SpeechEnc.load(mut t: Tzf) -> SpeechEnc fails { TzfError } {
+/// `ik`: as `Encoder.load`; Zapformer layers keep the f32 products for now.
+pub fn SpeechEnc.load(mut t: Tzf, ik: i32) -> SpeechEnc needs { GpuSys } fails { TzfError } {
     if is_zap(t) { return SpeechEnc { zip: .None, zap: .Some(ZapEncoder.load(mut t)?) } }
-    SpeechEnc { zip: .Some(Encoder.load(mut t)?), zap: .None }
+    SpeechEnc { zip: .Some(Encoder.load(mut t, ik)?), zap: .None }
 }
 
 pub fn SpeechEnc.is_zap(m: SpeechEnc) -> bool { m.zap.is_some() }
@@ -656,7 +657,7 @@ pub fn SpeechEnc.set_lang(mut m: SpeechEnc, k: u64) {
     }
 }
 
-pub fn SpeechEnc.encode(m: SpeechEnc, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { std.tasks.Tasks } {
+pub fn SpeechEnc.encode(m: SpeechEnc, feats: [f32], t: u64) -> (Vec<f32>, u64) needs { GpuSys, std.tasks.Tasks } {
     if m.zap is .Some(z) { return z.encode(feats, t) }
     if m.zip is .Some(e) { return e.encode(feats, t) }
     ([], 0)

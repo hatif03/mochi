@@ -4,29 +4,57 @@ namespace ta
 
 /// y = W x + b, W row-major [n_out][n_in]: f32 in `w`, or, for an encoder matrix read with `Tzf.take_q`, `w`
 /// empty and the weights still integers in `q`, one f32 scale per QG of a row in `qs`. Those take a quarter
-/// of the memory, and `row_into` turns a row back into exactly the f32 values `w` would hold.
-pub struct Linear { pub w: Vec<f32>, pub b: Vec<f32>, pub n_out: u64, pub n_in: u64, pub q: Vec<i8>, pub qs: Vec<f32> }
+/// of the memory, and `row_into` turns a row back into exactly the f32 values `w` would hold. `ik` > 0: `q` and
+/// `qs` are in the panel layout of the x86 integer kernels instead, for that level (`Linear.panels`); `i4`:
+/// every code is in -8..7.
+pub struct Linear { pub w: Vec<f32>, pub b: Vec<f32>, pub n_out: u64, pub n_in: u64, pub q: Vec<i8>, pub qs: Vec<f32>, pub ik: i32, pub i4: bool }
 
 pub fn Linear.from(move w: Tensor, move b: Tensor) -> Linear {
     let n_out = w.dims[0]
     let n_in = w.data.len() / n_out
-    Linear { w: w.data, b: b.data, n_out: n_out, n_in: n_in, q: [], qs: [] }
+    Linear { w: w.data, b: b.data, n_out: n_out, n_in: n_in, q: [], qs: [], ik: 0, i4: false }
 }
 
 pub fn Linear.from_wb(move w: Vec<f32>, move b: Vec<f32>, n_out: u64, n_in: u64) -> Linear {
-    Linear { w: w, b: b, n_out: n_out, n_in: n_in, q: [], qs: [] }
+    Linear { w: w, b: b, n_out: n_out, n_in: n_in, q: [], qs: [], ik: 0, i4: false }
 }
 
 /// A weight matrix as `Tzf.take_q` left it: kept as integers when it is, else f32.
 pub fn Linear.from_q(move w: Tensor, move b: Vec<f32>) -> Linear {
     let n_out = w.dims[0]
     let n_in = if w.q.len() > 0 { w.q.len() / n_out } else { w.data.len() / n_out }
-    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: w.q, qs: w.qs }
+    Linear { w: w.data, b: b, n_out: n_out, n_in: n_in, q: w.q, qs: w.qs, ik: 0, i4: false }
+}
+
+/// `l`, kept as integers, in the panel layout of the x86 integer kernels for level `ik` (int8_x86.c: 8 outputs
+/// side by side, 32 bytes for each 4 inputs, the last panel padded). The same memory as before; `row_into` still
+/// gives the same rows. `ik` 0, or an f32 matrix: `l` as it is.
+pub fn Linear.panels(move l: Linear, ik: i32) -> Linear needs { GpuSys } {
+    if ik <= 0 || l.q.len() == 0 { return l }
+    let np = (l.n_out + 7) / 8
+    let ng = l.n_in / QG
+    let p: Vec<i8> = Vec.filled(np * 8 * l.n_in, 0)
+    let ps: Vec<f32> = Vec.filled(np * ng * 8, 0.0)
+    let rc = GpuSys.tb_i8_pack(l.q, l.qs, l.n_out, l.n_in, QG, mut p, mut ps)
+    if rc < 0 { return l }
+    Linear { w: l.w, b: l.b, n_out: l.n_out, n_in: l.n_in, q: p, qs: ps, ik: ik, i4: rc == 1 }
 }
 
 /// Row `o` of a kept-integer matrix into `dst[at..at + n_in]`: each code times its group's scale, the value
 /// `Tzf.take` would have stored.
 pub fn Linear.row_into(l: Linear, o: u64, mut dst: Vec<f32>, at: u64) {
+    if l.ik > 0 {
+        // panel o / 8, output o % 8 at bytes 4 (o % 8).. of each 32 (4 inputs); its scales 8 apart per group
+        let ng = l.n_in / QG
+        let p = o / 8
+        let j = o % 8
+        let base = p * 8 * l.n_in + j * 4
+        for g in 0u64..ng {
+            let s = l.qs[(p * ng + g) * 8 + j]
+            for i in g * QG..(g + 1) * QG { dst[at + i] = l.q[base + i / 4 * 32 + i % 4].to_i32().to_f32() * s }
+        }
+        return
+    }
     let base = o * l.n_in
     // A group at a time with its scale hoisted (n_in is a multiple of QG): the inner loop then needs no gather of
     // scales, which NEON lacks, so it vectorizes on ARM as well as on x86.

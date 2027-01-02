@@ -1,5 +1,6 @@
 /// A compute device: Apple Metal through metal_bridge.m, or a CPU emulator of the same kernels
 /// (kernels.metal) so the host code can be checked on Linux. Buffers are f32 arrays named by id.
+/// `GpuSys` also carries the microphone, the terminal width and the x86 integer kernels (int8_x86.c).
 namespace ta
 
 pub shareable extern service GpuSys {
@@ -24,7 +25,15 @@ pub shareable extern service GpuSys {
     priv fn tb_mic_stop() -> i32 = "tb_mic_stop";
     priv fn tb_mic_name(mut dst: [u8]) -> u64 = "tb_mic_name";
     priv fn tb_term_cols() -> u64 = "tb_term_cols";
+    priv fn tb_i8_level() -> i32 = "tb_i8_level";
+    priv fn tb_i8_pack(q: [i8], qs: [f32], n: u64, k: u64, g: u64, mut p: [i8], mut ps: [f32]) -> i32 = "tb_i8_pack";
+    priv fn tb_i8_quant(level: i32, x: [f32], rows: u64, k: u64, g: u64, mut q: [i8], mut s: [f32], mut sum: [i32]) -> i32 = "tb_i8_quant";
+    priv fn tb_i8_gemm(level: i32, i4: i32, q: [i8], s: [f32], sum: [i32], r0: u64, r1: u64, k: u64, g: u64, w: [i8], ws: [f32], bias: [f32], jp0: u64, jp1: u64, n: u64, mut out: [f32]) -> i32 = "tb_i8_gemm";
 }
+
+/// The x86 integer kernel this CPU runs (int8_x86.c): 0 none (not x86-64, no AVX2, or MOCHI_INT8=0), 1 AVX2,
+/// 2 AVX-VNNI (MOCHI_INT8=avx2 stops at 1).
+pub fn int8_level() -> i32 needs { GpuSys } { GpuSys.tb_i8_level() }
 
 pub struct GpuError { pub message: str }
 

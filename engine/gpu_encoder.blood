@@ -95,7 +95,7 @@ priv fn conv_out(t: u64, st: u64) -> u64 { (t - 3) / st + 1 }
 priv fn conv_lin(w: [f32], b: [f32], cout: u64, cin: u64) -> Linear {
     let r: Vec<f32> = Vec.with_capacity(w.len())
     for co in 0u64..cout { for ab in 0u64..9 { for ci in 0u64..cin { r.push(w[(co * cin + ci) * 9 + ab]) } } }
-    Linear { w: r, b: b.to_vec(), n_out: cout, n_in: 9 * cin, q: [], qs: [] }
+    Linear { w: r, b: b.to_vec(), n_out: cout, n_in: 9 * cin, q: [], qs: [], ik: 0, i4: false }
 }
 
 pub fn GEnc.upload(mut d: Dev, m: Encoder, max_t: u64) -> GEnc needs { GpuSys } fails { GpuError } {
@@ -148,7 +148,7 @@ pub fn GEnc.upload_b(mut d: Dev, m: Encoder, max_t: u64, mb: u64) -> GEnc needs 
     for j in 0u64..e.out.n_out {
         for f in 0u64..FW { for c in 0u64..C3 { pw.push(e.out.w[j * row + c * FW + f]) } }
     }
-    let eout = Linear { w: pw, b: e.out.b.clone(), n_out: e.out.n_out, n_in: e.out.n_in, q: [], qs: [] }
+    let eout = Linear { w: pw, b: e.out.b.clone(), n_out: e.out.n_out, n_in: e.out.n_in, q: [], qs: [], ik: 0, i4: false }
     let d0 = m.stacks[0].dim
     let maxd: u64 = 0
     for s in m.stacks { if s.dim > maxd { maxd = s.dim } }
