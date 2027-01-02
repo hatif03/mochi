@@ -46,7 +46,7 @@ Each item says what to change, why (with evidence), and how we will know it work
 6. **Metal for Zapformer packs.** Japanese runs on the CPU even on a Mac (V13: 1.3–1.6 s against 0.2–0.3 s for Metal packs, V12). Port `zapformer.blood` to Metal kernels next to the Zipformer2 ones.
 7. **Windows GPU.** Iris Xe and discrete GPUs sit idle. Port the Metal encoder kernels to D3D12 compute or Vulkan (`abi` can emit HLSL headers from Blood structs), with `--cpu` kept as the numeric check (max abs diff under 0.01). Measure on the laptop's Iris Xe and on one discrete GPU.
 8. **Idle CPU to near zero.** The adaptive tick took idle from 8.9% to 4.1% of one core (L85, L86). The remaining cost is polling: wake the ui loop from the hook thread (`Shell.fd` on a socket pair, or an event the Windows host can wait on) and drop the idle timer to about 1 s. Target: under 0.5%.
-9. **Downloads that survive a dropped connection.** Chunks are 4 MiB ranges but are held in memory until the end. Write them to `NAME.part`, resume from the file size, and check the SHA-256 that Hugging Face publishes for each LFS file before the pack goes live.
+9. **Downloads that survive a dropped connection.** Chunks are 4 MiB ranges but are held in memory until the end. Write them to `NAME.part` and resume from the file size. The downloads already come from one fixed commit and are checked against their SHA-256 before they are unpacked.
 
 ### P1: the rest of the Flow loop
 

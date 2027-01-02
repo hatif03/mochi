@@ -192,6 +192,26 @@ Machine for L108–L113: the machine table above (HP Laptop 14s-dy5xxx, Windows 
 
 What changed: the encoder's layer matrices stay in memory as int8 codes with one f32 scale per 64 weights, a quarter of their f32 size, and so does the decoder's token embedding, with one scale per row. The pack reader leaves integer tensors as codes until the loader takes them, so a load never holds the file and the widened weights at once. A matmul runs in tiles of up to 64 rows by a share of the outputs, and each core takes the next tile when it is free (the downsampled stacks have few rows and wide weights, and the laptop mixes fast and slow cores); a tile turns its weight rows back into f32 once and computes two outputs per pass over its inputs (`dot8x2`, bit for bit two `dot8`s). The TDT joiner scores every kept hypothesis in one pass over its weights, with the vocabulary split over all cores. Every value is the same f32 computed in the same order, which is why L108 is byte-identical. The engine's own tests now run in CI.
 
+### Spoken corrections: cue words in a row, and Hindi (2027-01-02, fix-correction-cues)
+
+Machine for L114–L115: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM, CPU only), Blood 0.0.28 #905363dd, Clang 23.1.7. Old app: `app/mochi.exe` built from `main`, whose rules last changed in ef61ace. New app: branch `fix-correction-cues`. Both run the engine from `main` (4a0088c) on a models folder of their own (`MOCHI_MODELS`), with AI formatting off. Clips in `fixtures/_tts/` (not committed): the English ones from `tools/tts_clips.ps1` (Windows' offline voice), the Hindi ones from `python tools/make_fixtures.py --rules` (edge-tts, hi-IN-SwaraNeural). Synthetic voices, so these check behaviour, not accuracy.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L114 | Spoken corrections on TinyASR's own output, old → new | as intended in 4 of 11 → 11 of 11. English, cue words in a row (TinyASR wrote "Thursday. Actually, no, Friday.", "two, no wait, actually three seats", "at 2, sorry, no, three", "Monday. Wait, no, Tuesday."): the old rules kept the first value in all 4, the new ones keep the second. Hindi with "नहीं" (a day with "को", a time with "बजे", and a correction before the verb, "गुरुवार को नहीं शुक्रवार को रखते हैं"): old 0 of 3, new 3 of 3. Both right on the other 4: the single-cue English clips of L96 ("at 2, actually 3", "Tuesday. No, Wednesday.") and two Hindi sentences where "नहीं" means "not" ("मंगलवार को नहीं आ सकता", "2 बजे नहीं आऊँगा, 3 बजे आऊँगा"), which stay as said | `mochi try fixtures/_tts/CLIP.wav` |
+| L115 | Rule properties under coverage-guided fuzzing, with Hindi words, "sorry," and "one" added to the trigger words | no invented words: 1,915 cases; no stray spaces or blank-line runs: 2,822 cases; no failures. Also 3,000 seeded cases each, no failures | `blood test rewrite.blood -k "the rules" --fuzz 60s`, then `--seeds 3000`, in `app/` |
+
+What changed: cue words in a row count as one cue, in any order ("actually no", "no wait, actually", "sorry, no, I mean"); before, only "no" followed by "wait", "sorry" or "actually" did. "no one" after a value stays ("I counted 2, no one else did"). In Hindi, "नहीं", "मतलब", "सॉरी" and "बल्कि" are cues, a day or time keeps the word that goes with it ("मंगलवार को", "3 बजे"), "X नहीं Y" is a correction wherever Y closes, and a correction after the verb replaces the last value of its kind in that sentence. "नहीं" before a verb or before "तो" is not followed by a value, so it stays.
+
+### Pinned, checked downloads (2027-01-02, pin-model-downloads)
+
+Machine for L116–L117: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), Blood 0.0.28 #905363dd, Clang 23.1.7, over the laptop's own network connection. Downloads come from Hugging Face `TelegramMessenger/TinyASR` at cff162d1ec1a8cd3bd18ad1ac893c5718f9a4f98, whose packs and shared files are the ones last changed on 2026-12-17 (the tree API's `lastCommit`), the same bytes `resolve/main` served before.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L116 | SHA-256 of a pack in memory, `std.crypto.sha256` (pure Blood) | `hi-mr-ur.tzf`, 42,916,681 bytes: 30 and 33 ms, the same digest as Python's `hashlib` (50 ms). A `.tzf.gz` is about 75% of that size | a Blood script, `blood run --release` |
+| L117 | Downloads through the check, into an empty folder | helpers, 7,456,237 bytes unpacked: 2,011 and 2,019 ms. `en-ru-uk`, 38,257,705 bytes: 4,940 ms. `hi-mr-ur`, 42,916,681 bytes: 4,356 ms. All 5 files byte-identical to the copies `main` downloaded from `resolve/main`. With tinypar's expected hash changed in one digit: "tinypar.tpar.gz is not the file Mochi expects (its SHA-256 differs), so it was not saved", nothing written for it, exit 1 | `mochi helpers --models DIR`, `mochi fetch PACK --models DIR` |
+
 ### The whole clipboard around a paste (2027-01-02, keep-clipboard)
 
 Machine for L118: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), Clang 23.1.7 at `-O1`. The check runs on a window station of its own, which has its own clipboard: the user's clipboard sequence number was the same before and after every run, so it was neither read nor written.
@@ -354,4 +374,6 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |
 | 2027-01-02 | L105–L107: the demo film's three dictations run through the engine and AI formatting from files, a simulation of a live dictation. |
 | 2027-01-02 | L108–L113 and V9–V14: int8 weights in memory, tiled matmuls and a parallel joiner. Byte-identical output on 56 cases across 9 packs; engine peak 292–359 → 117–157 MB. G3 still not met: the engine idles at 115–146 MB, and the app adds about 130–151 MB (L64, L87). |
+| 2027-01-02 | L114–L115: spoken corrections with cue words in a row ("actually no") and in Hindi ("नहीं"), 4 of 11 → 11 of 11 clips as intended on TinyASR's output, and the rule fuzzing again. |
+| 2027-01-02 | L116–L117: downloads pinned to one Hugging Face commit and checked against their SHA-256; the check costs about 30 ms a pack. |
 | 2027-01-02 | L118: the whole clipboard is saved and put back around a paste on Windows; a 4K screenshot costs about 50 ms to save and 20 ms to restore. |

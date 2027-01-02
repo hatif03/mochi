@@ -47,7 +47,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-e2e-en-ru-uk
+          key: models-cff162d-e2e-en-ru-uk # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: End to end (a fixture in, every screen out)
         run: |
           mkdir -p models
@@ -120,7 +120,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-e2e-en-ru-uk
+          key: models-cff162d-e2e-en-ru-uk # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: End to end (a fixture in, every screen out)
         shell: pwsh
         run: |
@@ -162,7 +162,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-e2e-en-ru-uk
+          key: models-cff162d-e2e-en-ru-uk # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: End to end (a fixture in, every screen out; lavapipe renders)
         run: |
           mkdir -p models

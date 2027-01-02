@@ -78,7 +78,7 @@ Audio contract from the tinyasr skill: mono float32, 16 kHz, samples in [-1, 1].
 ## Language manager
 
 - Catalog: [LANGUAGES.md](LANGUAGES.md)
-- Download: Hugging Face `TelegramMessenger/TinyASR`, gunzip `.tzf.gz`
+- Download: Hugging Face `TelegramMessenger/TinyASR` at the commit in `HF_BASE` (`app/fetch.blood`), each `.tzf.gz` checked against its SHA-256 from the catalog (the file's Git LFS id at that commit), then gunzipped
 - Shared files: `silero_vad.onnx`, `tinylid.bin`, `tinypar.tpar`
 - Resident set: one pack at a time unless the user pins more
 - Auto language: tinylid on VAD speech, candidates = installed codes only, first 30 s
@@ -94,7 +94,7 @@ In `app/rewrite.blood`, over words with line and paragraph breaks kept as tokens
 2. Spoken punctuation and line commands, skipped after a determiner or before "of"
 3. Fillers and "you know," asides
 4. Dictionary and snippets
-5. Spoken corrections of a number, time, day or month ("at 2, actually 3")
+5. Spoken corrections of a number, time, day or month ("at 2, actually 3"; cue words in a row count as one, "Thursday, actually no, Friday"; Hindi "नहीं")
 6. "scratch that": the sentence before it goes
 7. Lists: punctuated markers of one family counting up from 1
 8. Chat tone in chat apps (in `app.blood`, after the rules)
