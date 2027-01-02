@@ -1,10 +1,11 @@
 # Demo film
 
-The 108-second film on the site and in the README, and everything needed to make the Mac cut.
+The 108-second film on the site and in the README, a 32-second cut of what changed since 0.3.0, and everything needed to make the Mac cut.
 
 | Folder or file | What it is |
 | --- | --- |
 | [windows/](windows/) | The published cut: the real app on a Core i5 laptop with Windows 11, with captions, the maintainer's voice (the Arabic dictation is a FLEURS recording), Mochi's own start and stop sounds, and music. Its render is [site/img/demo.mp4](../site/img/demo.mp4). [SPEC.md](windows/SPEC.md) holds the story, look and every shot; [REVIEW.md](windows/REVIEW.md) the checks and the weakest shot; [STORYLINES.md](windows/STORYLINES.md) the three storylines it was picked from. |
+| [whats-new/](whats-new/) | What changed since 0.3.0, in 32 seconds: one sentence through Mochi (a spoken correction, and a "no" kept as said), the clipboard, the engine on the same laptop against 0.3.0's, and the update check. The voice is text-to-speech, the one page is the app's own History, and the wait and the numbers are measured ([METRICS](../docs/METRICS.md) L137, L138). How its pieces were made: [The what's-new cut](#the-whats-new-cut). |
 | [VOICEOVER.md](VOICEOVER.md) | The voice: each line and where it sits, how the recordings were cleaned, and how the dictation scenes' waits were measured. |
 | [bed.py](bed.py) | Rebuilds the music bed from the catalog track ([Music](#music)). |
 | [publish.py](publish.py) | Turns a render into the site's video and poster, and the README's poster. |
@@ -100,6 +101,21 @@ python ../bed.py .media/audio/bgm/bgm_001.wav assets/bgm/bed.flac   # the path r
 ```
 
 Check that `.media/manifest.jsonl` records `track_id` `edd2667d8d94438ca93dd4ee75f9589a`: the search can rank another track first. If it does, `--candidates` lists more, or pick another instrumental and set `START` and `PHRASE` in `bed.py` to whole bars of it. The level, the ducking under each voice and the fades are on the `a-music` element in `windows/index.html`.
+
+## The what's-new cut
+
+[whats-new/](whats-new/) follows the same rules. Its pieces come from the commands below, run in Git Bash on Windows from the repository root, with everything that is not in git under `film/record/whats-new/` (ignored). [SPEC.md](whats-new/SPEC.md) holds every shot and number, [REVIEW.md](whats-new/REVIEW.md) the checks, [STORYLINES.md](whats-new/STORYLINES.md) the two films not made.
+
+1. **The app and the engine,** built as in [CONTRIBUTING.md](../CONTRIBUTING.md): `blood build --release -o mochi-engine` in `engine/`, `blood build --release -o mochi` in `app/`. `app/mochi.exe` finds the engine in `engine/`.
+2. **A models folder** with `en-ru-uk.tzf`, `silero_vad.onnx`, `tinypar.tpar` and `tinylid.bin` copied in from `models/`, at `film/record/whats-new/models`. Its path shows on some pages, so keep it out of your user folder.
+3. **What Mochi writes.** The two clips are text-to-speech from [tools/tts_clips.ps1](../tools/tts_clips.ps1) (`fixtures/_tts/`, not in git). Run each through the app: `MOCHI_MODELS=film/record/whats-new/models app/mochi.exe try fixtures/_tts/correction-no-friday.wav > film/record/whats-new/try-1.txt`, and the same with `not-a-correction-no.wav` into `try-2.txt`. `try` prints what was heard and what Mochi wrote; it touches neither the clipboard nor the History.
+4. **The History page.** `python -I film/whats-new/make_models.py models film/record/whats-new/models film/record/whats-new/try-1.txt 3695 film/record/whats-new/try-2.txt 4225` writes a History with the two results (their per-dictation timings empty: no live dictation), then `python tools/ui_shots.py app/mochi.exe film/record/whats-new/models film/record/whats-new/ui history` draws it offscreen, and `ffmpeg -i film/record/whats-new/ui/history.png -vf crop=2000:1360:0:0 film/whats-new/assets/ui/history.png` keeps the window's height. The Settings page stays out of the film: with no live dictations it shows "Median release to paste (last 20): 0 ms", and About shows the build's version next to Check for updates, a button 0.3.0 did not have.
+5. **The wait.** `engine/mochi-engine.exe stream models/en-ru-uk.tzf fixtures/_tts/correction-no-friday.wav --vad models/silero_vad.onnx --lang en --chunk 500`, three times: the median of the "streamed" times goes in `W` in `compositions/say.html` and in the status line's `data-duration` (L138).
+6. **The voice,** at −19 LUFS and −2 dBTP like the Windows cut's: `ffmpeg -i fixtures/_tts/correction-no-friday.wav -af "aresample=48000:resampler=soxr,volume=2.5dB,alimiter=limit=0.794:attack=0.5:release=5:level=false:latency=1,afade=t=in:d=0.03,afade=t=out:st=3.615:d=0.08" -ac 1 -ar 48000 -sample_fmt s16 film/whats-new/assets/voice/say.flac`. The words appear at Parakeet's word starts: in `film/whats-new`, `npx --yes hyperframes@0.10.87 transcribe assets/voice/say.flac --engine parakeet -d ../record/whats-new/words`, into the `data-t` of each word in `say.html`.
+7. **The engine's numbers.** `python scripts/bench.py --engine E --models models --out DIR`, alternating 0.3.0's engine (built from 13f78da) and today's, three runs each, minutes apart (L137). The medians for the English clip and the `en-ru-uk` peak go in `TIME` and `MEM` in `compositions/engine.html` and in the values beside the bars.
+8. **The music:** copy `windows/assets/bgm/bed.flac` into `whats-new/assets/bgm/` ([Music](#music)).
+
+Then, in `film/whats-new`, `npm run check` and `npx --yes hyperframes@0.10.87 render -o renders/mochi-whats-new-1080p.mp4`, as for the Windows cut.
 
 ## What the Windows takes contain
 

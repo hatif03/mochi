@@ -1,0 +1,145 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .block {
+      position: absolute;
+      left: 192px;
+      top: 0;
+      width: 1536px;
+      height: 880px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .label {
+      font-family: "Inter", sans-serif;
+      font-weight: 700;
+      font-size: 30px;
+      line-height: 40px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--rice-soft, #eccdd1);
+      margin-bottom: 24px;
+    }
+    .said {
+      font-family: "Inter", sans-serif;
+      font-weight: 800;
+      font-size: 120px;
+      line-height: 136px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .said .w {
+      display: inline-block;
+      position: relative;
+    }
+    .said .strike {
+      position: absolute;
+      left: -6px;
+      right: -6px;
+      top: 54%;
+      height: 10px;
+      border-radius: 5px;
+      background: var(--blush, #c9475a);
+      transform-origin: 0 50%;
+    }
+    /* Mochi's text sits where the sentence's first line was: one line, not two. */
+    #say-wrote-block {
+      padding-bottom: 136px;
+    }
+    .title,
+    .status {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      white-space: nowrap;
+    }
+    .title {
+      top: 886px;
+      height: 80px;
+      font-weight: 900;
+      font-size: 64px;
+      line-height: 80px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+    }
+    /* While Mochi works: what it is doing, for exactly as long as it took (SPEC.md). */
+    .status {
+      top: 894px;
+      height: 64px;
+      font-weight: 800;
+      font-size: 48px;
+      line-height: 64px;
+      letter-spacing: -0.01em;
+      color: var(--rice-soft, #eccdd1);
+    }
+    .title .line,
+    .status .line {
+      display: inline-block;
+    }
+  </style>
+  <div id="root" data-composition-id="say" data-width="1920" data-height="1080">
+    <div id="say-block" class="block" lang="en" dir="ltr" data-layout-allow-overlap>
+      <div id="say-label" class="label">You say</div>
+      <div id="say-said" class="said"><span class="w" data-t="0">Book</span> <span class="w x" data-t="0.4">Thursday,<span class="strike"></span></span><br /><span class="w x" data-t="1.2">actually</span> <span id="say-no" class="w x" data-t="1.76">no,</span> <span class="w" data-t="2.4">Friday.</span></div>
+    </div>
+    <div id="say-wrote-block" class="block" lang="en" dir="ltr" data-layout-allow-overlap>
+      <div id="say-wrote-label" class="label">Mochi writes</div>
+      <!-- What Mochi wrote from the clip (`mochi try`, SPEC.md), the same text as the History card. -->
+      <div id="say-wrote" class="said">Book Friday.</div>
+    </div>
+    <div id="say-s1" class="status clip" data-start="4.1" data-duration="0.755" data-track-index="1"><span class="line">Transcribing on this computer</span></div>
+    <div id="say-t1" class="title clip" data-start="4.97" data-duration="1.63" data-track-index="1"><span class="line">Change your mind mid-sentence</span></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- Times (seconds in this scene; SPEC.md) ----
+      // The clip plays from CLIP.start (index.html, #a-say); the talk key is let go as it ends.
+      const CLIP = { start: 0.4, length: 3.695 };
+      const R = CLIP.start + CLIP.length;
+      // Measured: the engine's text ready this long after the clip ends, fed at real-time pace
+      // (docs/METRICS.md L138, median of 3). The rewrite's time is too small to add.
+      const W = 0.755;
+      const END = 6.6; // the scene's length (index.html)
+      // ---- End of the numbers ----
+
+            document.querySelectorAll("#say-said .w").forEach((el) => {
+        tl.fromTo(
+          el,
+          { opacity: 0, y: 10, filter: "blur(5px)" },
+          { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.16, ease: "power2.out" },
+          CLIP.start + Number(el.dataset.t),
+        );
+      });
+      // The voice takes Thursday back: struck as "no" is heard.
+      const no = CLIP.start + Number(document.querySelector("#say-no").dataset.t);
+      tl.fromTo("#say-said .strike", { scaleX: 0 }, { scaleX: 1, duration: 0.25, ease: "power2.out" }, no);
+      // The key is let go: what gets dropped steps back while Mochi works.
+      tl.fromTo("#say-said .x", { opacity: 1 }, { opacity: 0.32, duration: 0.3, ease: "power2.inOut", immediateRender: false }, R);
+      // The status rises in and goes the moment the text is ready.
+      tl.fromTo("#say-s1 .line", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.12, ease: "power2.out" }, R + 0.005);
+      tl.fromTo("#say-s1 .line", { opacity: 1 }, { opacity: 0, duration: 0.08, ease: "power2.in", immediateRender: false }, R + W - 0.09);
+      // The text is ready: what was said gives way to what Mochi wrote.
+      tl.fromTo("#say-block", { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(8px)", duration: 0.18, ease: "power2.in", immediateRender: false }, R + W);
+      tl.fromTo("#say-wrote-block", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power2.out" }, R + W + 0.06);
+      // The title blurs in whole, and out just before the scene ends.
+      tl.fromTo("#say-t1 .line", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power2.out" }, R + W + 0.12);
+      tl.fromTo("#say-t1 .line", { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(6px)", duration: 0.15, ease: "power2.in", immediateRender: false }, END - 0.2);
+      // Mochi's text goes before the History page reaches it (history.html rises at the scene change).
+      tl.fromTo("#say-wrote-block", { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power2.in", immediateRender: false }, END - 0.2);
+
+      window.__timelines["say"] = tl;
+    })();
+  </script>
+</template>

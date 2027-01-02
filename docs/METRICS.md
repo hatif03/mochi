@@ -302,6 +302,14 @@ Machine for L131–L137: as L129 (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.263
 
 What this means. The encoder's integer layers now multiply with TinyASR's arithmetic, AVX-VNNI or AVX2 chosen at run time, and the engine gives TinyASR's text on every oracle case. On this laptop that takes the encoder to 0.60–0.81× of its f32 time within each round, with one word error fewer on the 13 clips and the same peak memory. AVX-VNNI is 1.3–1.9× faster than AVX2 in the kernel alone (L131) but not in the engine (L133), which suggests the products are no longer most of the encoder's time: the next step is to measure where the rest goes (attention, the convolution modules, the f32 front end), then the decoder. TinyASR still decodes the 13 clips in 31–48% of Mochi's time (L133). On `scripts/bench.py` the integer products lower the encoder in every case, while the decoder's spread from run to run hides part of that in the totals (L136). Against 0.3.0's engine in the same hour, this one takes a third of the time on the English clip and two fifths of the memory (L137).
 
+### The wait in the what's-new film (2027-01-02, film-whats-new)
+
+Machine for L138: as L131 (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U, 16 GB RAM, CPU only), Blood 0.0.28 (#905363dd), Clang 23.1.7; the engine and the app built from the code of `main` at fcd3e9c, with `en-ru-uk`.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L138 | The film's sentence (`fixtures/_tts/correction-no-friday.wav`, 3.695 s, text-to-speech) fed at real-time pace in 500 ms chunks as the app streams a held key, 3 runs: a simulation, not a live dictation | Text ready 755, 793 and 694 ms after the clip ended (the file pass: 872, 969 and 869 ms); 0 of 1 pieces decoded before the end; the streamed text equal to the file pass's. `mochi try` on the same clip wrote "Book Friday." (heard: "Book Thursday: Actually No, Friday."), and on `not-a-correction-no.wav` (4.225 s) "Book Thursday. Actually, no Friday slots are left.", as heard. `film/whats-new` holds its status line for the median, 755 ms | `mochi-engine stream PACK CLIP --vad VAD --lang en --chunk 500`; `mochi try CLIP` |
+
 ### GitHub Actions runners, the int8 engine (2027-01-02, PR #19)
 
 Not real machines: label every use of these rows as a GitHub runner VM. `python scripts/bench.py --models models` in the bench workflow, 3 warm clips per case, median, on the images of V1–V8 (win25-vs2026 20261213.340.1; macos26 20261215.0569.1). Old engine: the workflow's run on `main` at 85b9687 (run 53184624843; its engine code is that of 0f8d3bb). New engine: PR #19 at 6ca2822 (run 53238395692). The Windows runner's host CPU changes from run to run (V8), so Windows times are compared only on the same host, an AMD EPYC 9V45. Raw, new engine: [bench/results/ci/](../bench/results/ci/) (the 2027-01-02 files).
@@ -477,3 +485,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-02 | L131–L135: the encoder's integer layers multiply on x86 integer kernels (`engine/int8_x86.c`, AVX-VNNI or AVX2 by CPUID): TinyASR's text on 9 of 9 oracle cases, 1 word error instead of 2 on the 13 clips, the encoder 1.24–1.67× faster within each round on the laptop, the same peak memory. AVX2 and AVX-VNNI ran even in the engine. |
 | 2027-01-02 | L136–L137: `scripts/bench.py` with f32 and the integer products alternating (the encoder lower in every case), and 0.3.0's engine against this branch's in the same hour: English 1,887 → 627 ms, 292 → 115 MB. |
 | 2027-01-02 | V15–V16: PR #28's bench on GitHub runner VMs: a Windows EPYC 9V74 VM warm at 359–635 ms across the nine cases against V11's 542–1,046 on another 9V74; the Mac VM unchanged (no integer kernel on Arm). |
+| 2027-01-02 | L138: the wait in the what's-new film, a simulation: the sentence's text ready 694–793 ms after it ends, fed at real-time pace. |

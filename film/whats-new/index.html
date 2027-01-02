@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --rice: #fbf7f0;
+        --rice-soft: #eccdd1;
+        --ink: #1c1417;
+        --ink-soft: #5e5257;
+        --ink-faint: #8c8286;
+        --anko: #7a1f2b;
+        --anko-deep: #5c1520;
+        --blush: #c9475a;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--anko);
+      }
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        font-family: "Inter", sans-serif;
+      }
+      #ground {
+        position: absolute;
+        inset: 0;
+        background: var(--anko);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="32" data-width="1920" data-height="1080">
+      <div id="ground"></div>
+      <div id="say" data-composition-id="say" data-composition-src="compositions/say.html" data-start="0" data-duration="6.6" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="history" data-composition-id="history" data-composition-src="compositions/history.html" data-start="6.6" data-duration="5.6" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="paste" data-composition-id="paste" data-composition-src="compositions/paste.html" data-start="12.2" data-duration="4.2" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="engine" data-composition-id="engine" data-composition-src="compositions/engine.html" data-start="16.4" data-duration="6" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="update" data-composition-id="update" data-composition-src="compositions/update.html" data-start="22.4" data-duration="4.4" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="end" data-composition-id="end" data-composition-src="compositions/end.html" data-variable-values='{"end-note": "The voice is text-to-speech; the pages and the wait are Mochi’s own.", "end-note2": "Every number: docs/METRICS.md, rows L137 and L138."}' data-start="26.8" data-duration="5.2" data-track-index="0" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <!-- The sentence: the text-to-speech clip Mochi transcribed (fixtures/_tts/correction-no-friday.wav, tools/tts_clips.ps1), at -16 LUFS. -->
+      <audio id="a-say" src="assets/voice/say.flac" data-start="0.4" data-duration="3.695" data-track-index="3" data-volume="1"></audio>
+      <!-- Mochi's own cues (app/win_input.c): rising when it starts listening, falling when it stops. -->
+      <audio id="a-cue-on" src="assets/sfx/cue-start.flac" data-start="0.1" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <audio id="a-cue-off" src="assets/sfx/cue-stop.flac" data-start="4.1" data-duration="0.07" data-track-index="4" data-volume="1"></audio>
+      <!-- Music: the Windows cut's bed (film/README.md, Music), full (0.75) except under the sentence (0.135). -->
+      <audio id="a-music" src="assets/bgm/bed.flac" data-start="0" data-duration="32" data-track-index="5" data-volume="0.75" data-fade-in="0.6" data-fade-out="2" data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":1},{"t":0.2,"v":1},{"t":0.4,"v":0.18},{"t":4.1,"v":0.18},{"t":4.7,"v":1}]}]}'></audio>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

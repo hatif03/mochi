@@ -1,0 +1,123 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .stage {
+      position: absolute;
+      inset: 0;
+      clip-path: inset(0px 0px 200px 0px);
+    }
+    .mover,
+    .cam {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: 0 0;
+    }
+    /* The window box and its render are placed from PAGE in the script below. */
+    .win {
+      position: absolute;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #fff;
+      box-shadow: 0 10px 24px rgba(28, 20, 23, 0.35);
+    }
+    .win img {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: block;
+    }
+    .title {
+      position: absolute;
+      left: 192px;
+      width: 1536px;
+      top: 886px;
+      height: 80px;
+      text-align: center;
+      font-family: "Inter", sans-serif;
+      font-weight: 900;
+      font-size: 64px;
+      line-height: 80px;
+      letter-spacing: -0.02em;
+      color: var(--rice, #fbf7f0);
+      white-space: nowrap;
+    }
+    .title .line {
+      display: inline-block;
+    }
+  </style>
+  <div id="root" data-composition-id="history" data-width="1920" data-height="1080">
+    <div id="history-stage" class="stage">
+      <div id="history-in" class="mover">
+        <div id="history-cam" class="cam" data-layout-allow-overflow>
+          <div id="history-win" class="win" data-layout-allow-overflow>
+            <!-- Mochi's History page, drawn by the app offscreen (tools/ui_shots.py) from what `mochi try` wrote for both clips (SPEC.md) -->
+            <img id="history-page" class="clip" src="assets/ui/history.png" alt="Mochi's History page: Book Friday., and Book Thursday. Actually, no Friday slots are left." data-start="0" data-duration="5.6" data-track-index="0" />
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="history-t1" class="title clip" data-start="0.8" data-duration="2.2" data-track-index="1"><span class="line">It keeps the day you meant</span></div>
+    <div id="history-t2" class="title clip" data-start="3.1" data-duration="2.15" data-track-index="1"><span class="line">“No Friday slots” is kept as said</span></div>
+  </div>
+  <script>
+    (() => {
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // ---- From the render (assets/ui/history.png, 2000 px = 1000 pt) ----
+      const PAGE = { w: 2000, h: 1360, scale: 0.57, top: 62 };
+      const CARD1 = [800, 484]; // "Book Friday." (its card spans y 423-545; the text starts at x 514)
+      const CARD2 = [800, 641]; // "Book Thursday. Actually, no Friday slots are left." (y 580-702)
+      // ---- End of the numbers ----
+      const boxW = PAGE.w * PAGE.scale;
+      const left = (1920 - boxW) / 2;
+      const px = (n) => `${n}px`;
+      Object.assign(document.querySelector("#history-win").style, { left: px(left), top: px(PAGE.top), width: px(boxW), height: px(PAGE.h * PAGE.scale) });
+      Object.assign(document.querySelector("#history-page").style, { width: px(boxW), height: px(PAGE.h * PAGE.scale) });
+      // Camera: centre source point (x, y) at screen (tx, ty), scale s.
+      const at = ([x, y], s, tx, ty) => ({ x: tx - s * (left + x * PAGE.scale), y: ty - s * (PAGE.top + y * PAGE.scale), scale: s });
+      const wide = { x: 0, y: 0, scale: 1 };
+      const c1 = at(CARD1, 2.8, 960, 440);
+      const c1b = at(CARD1, 2.86, 960, 440);
+      const c2 = at(CARD2, 2.8, 960, 440);
+      const c2b = at(CARD2, 2.87, 960, 440);
+      const chain = (sel, segs) =>
+        segs.forEach(([a, b, from, to, ease], i) =>
+          tl.fromTo(
+            sel,
+            { ...from },
+            { ...to, duration: b - a - (i < segs.length - 1 ? 1e-4 : 0), ease, immediateRender: i === 0 },
+            a,
+          ),
+        );
+
+      // Mochi's window comes up as the words go.
+      tl.fromTo("#history-in", { y: 1000 }, { y: 0, duration: 0.6, ease: "expo.out" }, 0);
+      chain("#history-cam", [
+        [0, 0.45, wide, wide, "none"],
+        [0.45, 1.15, wide, c1, "power2.inOut"],
+        [1.15, 2.85, c1, c1b, "sine.inOut"],
+        [2.85, 3.5, c1b, c2, "power2.inOut"],
+        [3.5, 5.6, c2, c2b, "sine.inOut"],
+      ]);
+      // Whip out to the left; the next lines come in from the right.
+      tl.fromTo("#history-in", { x: 0 }, { x: -2500, duration: 0.3, ease: "power3.in", immediateRender: false }, 5.3);
+
+      document.querySelectorAll('.title[id^="history-"]').forEach((el) => {
+        const tin = Number(el.dataset.start);
+        const tout = tin + Number(el.dataset.duration) - 0.2;
+        tl.fromTo(`#${el.id} .line`, { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.18, ease: "power2.out" }, tin);
+        tl.fromTo(`#${el.id} .line`, { opacity: 1, filter: "blur(0px)" }, { opacity: 0, filter: "blur(6px)", duration: 0.15, ease: "power2.in", immediateRender: false }, tout);
+      });
+
+      window.__timelines["history"] = tl;
+    })();
+  </script>
+</template>
