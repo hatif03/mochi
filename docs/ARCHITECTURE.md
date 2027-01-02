@@ -53,8 +53,9 @@ Mochi engine in `engine/`:
 | `tzf.blood` | Read TZF1–TZF7 packs; INT4/INT8 weights stay codes until taken: encoder matrices and the decoder embedding stay int8 in memory, the rest become f32 |
 | `fbank.blood` | 80-bin features |
 | `vad.blood` | Silero VAD, 512-sample chunks |
-| `encoder.blood` | CPU Zipformer2, language vector added to encoder frames |
-| `zapformer.blood` | CPU Zapformer for `arch=1` packs; `SpeechEnc` picks Zipformer2 or Zapformer |
+| `encoder.blood` | CPU Zipformer2, language vector added to encoder frames; its integer layers run on `int8_x86.c` when the CPU has AVX2 |
+| `int8_x86.c` | TinyASR's x86 integer products: int8 activations times the int4/int8 codes, AVX-VNNI or AVX2 picked by CPUID (`MOCHI_INT8=0` or `avx2` to choose), every level the same bits; other CPUs keep the f32 products |
+| `zapformer.blood` | CPU Zapformer for `arch=1` packs; `SpeechEnc` picks Zipformer2 or Zapformer; its integer layers use `int8_x86.c` too |
 | `gpu_encoder.blood` / `gdec.blood` / `kernels.metal` | Metal (or CPU emulator) encoder and RNN-T |
 | `rnnt.blood` | Decoder + joiner; language rows, LSTM, `lang_dec`, TDT |
 | `pieces.blood` | File pipeline, cut at sentence ends |
