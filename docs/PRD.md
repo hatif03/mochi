@@ -188,7 +188,7 @@ Track in [METRICS.md](METRICS.md).
 | Risk | Mitigation |
 | --- | --- |
 | Blood is pre-alpha; Windows support is experimental | Pin 0.0.28; keep TinyASR Rust oracle |
-| Blood CPU encoder is the slow path, and the only one on Windows | Use it for correctness; SIMD, tiled matmuls and int8 weights in memory so far (L100–L113); GPU next; compare to TinyASR Rust |
+| Blood CPU encoder is the slow path, and the only one on Windows | Use it for correctness; SIMD, tiled matmuls, int8 weights in memory (L100–L113) and x86 integer kernels (L131–L135) so far; GPU next; compare to TinyASR Rust |
 | Language 0 hardcoding | Block multilingual claims until fixed |
 | Rewrite quality vs Flow's cloud LLM | Rules first, optional local model, undo rewrite |
 | Paste fails in some apps | Clipboard fallback, restore clipboard, detect secure fields |

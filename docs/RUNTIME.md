@@ -29,7 +29,7 @@ The starting Blood port is optimized for Apple Silicon Metal. This development m
 
 - `--lang` selects the pack language row
 - CPU encoder is the Windows path and the correctness reference (`--cpu`)
-- The Blood engine keeps the encoder's matrices and the decoder embedding as int8 codes and does the arithmetic in f32, the values of TinyASR's exact f32 path. TinyASR Rust keeps INT4 kernels and SIMD, and its default x86 path also rounds activations to int8
+- The Blood engine keeps the encoder's matrices and the decoder embedding as int8 codes. On x86 with AVX2, the encoder's integer layers multiply as TinyASR's default x86 path does: activations rounded to int8, then AVX-VNNI or AVX2 (`engine/int8_x86.c`, L131–L135). Elsewhere, and with `MOCHI_INT8=0`, the arithmetic is f32, the values of TinyASR's exact f32 path
 - Live on Windows uses the CPU encoder and decoder
 
 ## Optimal plan
@@ -50,7 +50,7 @@ Blood UI uses `ui` / `ui.app`. Mic stays AVFoundation. Paste uses Accessibility 
 
 1. Keep Blood for app + pipeline, and measure whether Blood CPU is acceptable for dictation-length clips (a few seconds to a minute)
 2. Add Blood SIMD / packed INT4 kernels if the language and `uint` package allow it
-3. FFI a small C kernel for GEMM only if Blood cannot reach the TinyASR Rust baseline
+3. FFI a small C kernel for GEMM only if Blood cannot reach the TinyASR Rust baseline (done: `engine/int8_x86.c`, because Blood emits neither `vpdpbusd` nor `vpmaddubsw` on this CPU, L128–L135)
 
 Do not ship a slow f32 Blood encoder as the Windows default without measuring it.
 

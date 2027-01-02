@@ -5,18 +5,18 @@ Package {
     ffi: Ffi {
         symbols: ["tb_*"]
         macos: Link {
-            c_sources: ["metal_bridge.m"]
+            c_sources: ["metal_bridge.m", "int8_x86.c"]
             include_dirs: ["."]
             c_flags: ["-fobjc-arc", "-O2", "-Wall"]
             frameworks: ["Metal", "Foundation", "AVFoundation"]
         }
         linux: Link {
-            c_sources: ["metal_stub.c"]
+            c_sources: ["metal_stub.c", "int8_x86.c"]
             include_dirs: ["."]
             c_flags: ["-O2"]
         }
         windows: Link {
-            c_sources: ["win_bridge.c"]
+            c_sources: ["win_bridge.c", "int8_x86.c"]
             include_dirs: ["."]
             c_flags: ["-O2"]
             libs: ["ole32", "winmm", "uuid"]

@@ -2,9 +2,10 @@ namespace ta
 
 priv fn keep_enc(name: str) -> bool { name.starts_with("encoder") || name.starts_with("lang_") }
 
-priv fn load_enc(path: str) -> Encoder needs { std.sys.Fs } fails { std.sys.IoError, TzfError } {
+/// The encoder alone, with f32 products: the reference the Metal kernels are checked against.
+priv fn load_enc(path: str) -> Encoder needs { GpuSys, std.sys.Fs } fails { std.sys.IoError, TzfError } {
     let tz = Tzf.parse(std.sys.Fs.read(path)?, keep_enc)?
-    Encoder.load(mut tz)?
+    Encoder.load(mut tz, 0)?
 }
 
 /// The Metal kernels: the ones built in, or the file TA_KERNELS names (for working on them).
@@ -318,7 +319,7 @@ priv fn cmd_transcribe_vad(a: [str], vad_path: str, timing: bool, lang: str, for
     let (lk, li) = pick_lang(tz, lang)?
     let (on, off) = vad_pair(tz)
     let has = has_head(tz)
-    let m = SpeechEnc.load(mut tz)?
+    let m = SpeechEnc.load(mut tz, int8_level())?
     let r = Rnnt.load(mut tz)?
     apply_lang(mut m, mut r, lk)
     let h: Option<Head> = if has { .Some(Head.load(mut tz)?) } else { .None }
@@ -426,7 +427,7 @@ priv fn load_engine(model: str, vadp: str, lang: str, force_cpu: bool) -> (Engin
     let (lk, li) = pick_lang(tz, lang)?
     let (on, off) = vad_pair(tz)
     let has = has_head(tz)
-    let m = SpeechEnc.load(mut tz)?
+    let m = SpeechEnc.load(mut tz, int8_level())?
     let r = Rnnt.load(mut tz)?
     apply_lang(mut m, mut r, lk)
     let h: Option<Head> = if has { .Some(Head.load(mut tz)?) } else { .None }
@@ -751,7 +752,7 @@ priv fn cmd_transcribe(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, 
     let t0 = std.perf.now_ns()
     let tz = Tzf.parse(std.sys.Fs.read(a[1])?, keep_all)?
     let (lk, li) = pick_lang(tz, lang)?
-    let m = SpeechEnc.load(mut tz)?
+    let m = SpeechEnc.load(mut tz, int8_level())?
     let r = Rnnt.load(mut tz)?
     apply_lang(mut m, mut r, lk)
     let pieces = tz.pieces.clone()
@@ -918,7 +919,7 @@ priv fn cmd_live(a: [str]) -> u8 needs { GpuSys, std.sys.Fs, std.sys.Env, std.sy
     let (lk, li) = pick_lang(tz, lang)?
     let (on, off) = vad_pair(tz)
     let has = has_head(tz)
-    let m = SpeechEnc.load(mut tz)?
+    let m = SpeechEnc.load(mut tz, int8_level())?
     let r = Rnnt.load(mut tz)?
     apply_lang(mut m, mut r, lk)
     let h: Option<Head> = if has { .Some(Head.load(mut tz)?) } else { .None }

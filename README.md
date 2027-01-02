@@ -61,18 +61,18 @@ The first run is the setup. Pick your languages (each shows its size), watch the
 
 Time to turn a clip into text with the engine already loaded (Mochi keeps it loaded between dictations). Windows runs on the CPU; the Mac uses Metal for the encoder. Every clip matched its reference transcript.
 
-| Clip | HP Laptop 14s · Core i5-1235U · 16 GB · Windows 11 | GitHub VM · EPYC 9V45, 2 cores / 4 threads · Windows Server 2025 | GitHub VM · Apple M1 (virtual), 3 cores · macOS 26 · Metal |
+| Clip | HP Laptop 14s · Core i5-1235U · 16 GB · Windows 11 | GitHub VM · EPYC 9V74, 2 cores / 4 threads · Windows Server 2025 | GitHub VM · Apple M1 (virtual), 3 cores · macOS 26 · Metal |
 | --- | ---: | ---: | ---: |
-| English, 5.4 s | 0.38 – 0.77 s | 0.41 s | 0.20 s |
-| Russian, 5.6 s | 0.43 – 0.79 s | 0.42 s | 0.20 s |
-| Hindi, 7.0 s | 0.57 – 1.04 s | 0.66 s | 0.29 s |
-| Urdu, 4.1 s | 0.54 – 0.69 s | 0.44 s | 0.22 s |
-| Chinese (Simplified), 4.4 s | 0.60 – 0.87 s | 0.49 s | 0.27 s |
-| Japanese, 5.6 s | 0.89 – 1.24 s | 0.81 s | 1.45 s (CPU: no Metal path for this pack yet) |
-| Engine memory, one pack loaded | 117 – 157 MB | 114 – 146 MB | 399 – 417 MB (Metal); 161 – 205 MB (`--cpu`) |
+| English, 5.4 s | 0.58 – 0.68 s | 0.36 s | 0.20 s |
+| Russian, 5.6 s | 0.65 – 0.69 s | 0.38 s | 0.20 s |
+| Hindi, 7.0 s | 0.90 – 1.03 s | 0.57 s | 0.29 s |
+| Urdu, 4.1 s | 0.70 – 1.22 s | 0.39 s | 0.22 s |
+| Chinese (Simplified), 4.4 s | 0.76 – 0.88 s | 0.47 s | 0.27 s |
+| Japanese, 5.6 s | 0.79 – 0.97 s | 0.61 s | 1.45 s (CPU: no Metal path for this pack yet) |
+| Engine memory, one pack loaded | 114 – 154 MB | 114 – 146 MB | 399 – 417 MB (Metal); 161 – 205 MB (`--cpu`) |
 | Oracle matches | 9 / 9 | 9 / 9 | 9 / 9 |
 
-<sub>Laptop: three runs minutes apart, median of 3 warm clips each; the spread is real laptop noise. The VMs are shared GitHub runners, so treat them as indicative, not as a real PC or Mac: the same Windows bench on an EPYC 7763 runner took about twice as long (V8 in the ledger). These are engine times, not yet the full release-to-paste time you feel. Windows GPUs are not used yet. On the Mac VM, Metal makes the encoder 11 to 27 times faster than the same VM's CPU, which leaves the CPU decoder as the next thing to speed up. Raw results: <a href="bench/results/">bench/results</a>. Every number, with the machine it came from: <a href="docs/METRICS.md">docs/METRICS.md</a>.</sub>
+<sub>Laptop: three runs minutes apart, median of 3 warm clips each, alternating with 0.3.0's engine, which took 1.83 – 1.93 s for the English clip and 292 – 359 MB in the same runs; the spread is real laptop noise. The VMs are shared GitHub runners, so treat them as indicative, not as a real PC or Mac: the same Windows bench on an EPYC 7763 runner took about twice as long (V8 in the ledger). These are engine times, not yet the full release-to-paste time you feel. Windows GPUs are not used yet. On the Mac VM, Metal makes the encoder 11 to 27 times faster than the same VM's CPU, which leaves the CPU decoder as the next thing to speed up. Raw results: <a href="bench/results/">bench/results</a>. Every number, with the machine it came from: <a href="docs/METRICS.md">docs/METRICS.md</a>.</sub>
 
 Measure your own machine (the record includes CPU, cores, RAM, GPU, OS, Blood and Clang versions, and leaves out your host and user name):
 
