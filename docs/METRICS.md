@@ -212,6 +212,14 @@ Machine for L116–L117: the machine table above (HP Laptop 14s-dy5xxx, Windows 
 | L116 | SHA-256 of a pack in memory, `std.crypto.sha256` (pure Blood) | `hi-mr-ur.tzf`, 42,916,681 bytes: 30 and 33 ms, the same digest as Python's `hashlib` (50 ms). A `.tzf.gz` is about 75% of that size | a Blood script, `blood run --release` |
 | L117 | Downloads through the check, into an empty folder | helpers, 7,456,237 bytes unpacked: 2,011 and 2,019 ms. `en-ru-uk`, 38,257,705 bytes: 4,940 ms. `hi-mr-ur`, 42,916,681 bytes: 4,356 ms. All 5 files byte-identical to the copies `main` downloaded from `resolve/main`. With tinypar's expected hash changed in one digit: "tinypar.tpar.gz is not the file Mochi expects (its SHA-256 differs), so it was not saved", nothing written for it, exit 1 | `mochi helpers --models DIR`, `mochi fetch PACK --models DIR` |
 
+### The whole clipboard around a paste (2027-01-02, keep-clipboard)
+
+Machine for L118: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), Clang 23.1.7 at `-O1`. The check runs on a window station of its own, which has its own clipboard: the user's clipboard sequence number was the same before and after every run, so it was neither read nor written.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L118 | Clipboard save and restore around a paste, Windows | 22 of 22 checks in each of 4 runs: text, HTML, an app's own binary format, a DIB image, copied files (`CF_HDROP`) and an enhanced metafile come back byte for byte, Windows still offers the image as a bitmap, the restore stays out of clipboard history, "forget" leaves a newer copy alone, an empty clipboard comes back empty. A 3840×2160 screenshot (33,177,640 bytes, kept as 2 formats): save 47.4–50.8 ms, restore 18.3–22.0 ms | `scripts/clip_check_win.c` |
+
 ### GitHub Actions runners, the int8 engine (2027-01-02, PR #19)
 
 Not real machines: label every use of these rows as a GitHub runner VM. `python scripts/bench.py --models models` in the bench workflow, 3 warm clips per case, median, on the images of V1–V8 (win25-vs2026 20261213.340.1; macos26 20261215.0569.1). Old engine: the workflow's run on `main` at 85b9687 (run 53184624843; its engine code is that of 0f8d3bb). New engine: PR #19 at 6ca2822 (run 53238395692). The Windows runner's host CPU changes from run to run (V8), so Windows times are compared only on the same host, an AMD EPYC 9V45. Raw, new engine: [bench/results/ci/](../bench/results/ci/) (the 2027-01-02 files).
@@ -368,3 +376,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-02 | L108–L113 and V9–V14: int8 weights in memory, tiled matmuls and a parallel joiner. Byte-identical output on 56 cases across 9 packs; engine peak 292–359 → 117–157 MB. G3 still not met: the engine idles at 115–146 MB, and the app adds about 130–151 MB (L64, L87). |
 | 2027-01-02 | L114–L115: spoken corrections with cue words in a row ("actually no") and in Hindi ("नहीं"), 4 of 11 → 11 of 11 clips as intended on TinyASR's output, and the rule fuzzing again. |
 | 2027-01-02 | L116–L117: downloads pinned to one Hugging Face commit and checked against their SHA-256; the check costs about 30 ms a pack. |
+| 2027-01-02 | L118: the whole clipboard is saved and put back around a paste on Windows; a 4K screenshot costs about 50 ms to save and 20 ms to restore. |
