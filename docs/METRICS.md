@@ -265,6 +265,16 @@ Machine for L127: as L114 (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-
 | --- | --- | --- | --- |
 | L127 | The update check and the checked download, against the live v0.3.0 release, 3 rounds | `mochi update --progress`: 586, 225 and 258 ms, answering `latest 0.3.0`. `mochi update get --progress`, which asks again and then downloads `Mochi-Setup-x64.exe` (4,674,138 bytes, two 4 MB ranges): 1,219, 990 and 961 ms, then `ready PATH`. The saved file's SHA-256 is `0ea40dc0…`, the digest GitHub lists for it. | Git Bash, each command timed with `date +%s%N` around it; the file deleted between rounds. The installer was not run: on this laptop it would install over the maintainer's own copy. The release workflow runs it on a Windows VM. |
 
+### An integer matmul in plain Blood (2027-01-02, engine-int8-plan)
+
+Machine for L128: as L114 (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U, 16 GB RAM), Blood 0.0.28 (#905363dd), Clang 23.1.7, one thread that Windows placed on a performance or an efficiency core, with other apps open.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L128 | 64 rows × 512 outputs × 512 inputs, best of 5 × 20 each, 5 runs | The engine's f32 form: 590, 613, 744, 821, 727 µs. TinyASR's x86 integer form written with today's `std.simd` (int8 codes widened to int16, `i16x16.madd`, 8 outputs across the lanes, a scale per 64 inputs): 554, 568, 597, 751, 772 µs, so 0.80–1.06× the f32 time. Largest difference between the two outputs: 9.5e-7 (values near 1.7). | `blood run --release tools/int8_probe.blood`. Emitted IR checked for `BLOOD_CPU=alderlake` (this laptop's AVX-VNNI) and `icelake-server` (AVX-512 VNNI): `std.simd.u8x32.usdot` becomes `vpdpbusd` only for the second; for the first, and for the default x86-64-v3, it widens to int16 and uses `vpmaddwd` with shuffles. |
+
+What this means. Without `vpdpbusd`, an integer encoder in Blood would change Mochi's output (toward TinyASR's) for no reliable speed. TinyASR's 2.3–3.2× lead on this laptop (L123) comes from AVX-VNNI. Blood needs two things for Mochi to use it: `usdot` lowered to the VEX `vpdpbusd` when the CPU has AVX-VNNI, and per-function target features with a run-time CPU check, so the one x86-64-v3 download can pick the fast kernel where it exists.
+
 ### GitHub Actions runners, the int8 engine (2027-01-02, PR #19)
 
 Not real machines: label every use of these rows as a GitHub runner VM. `python scripts/bench.py --models models` in the bench workflow, 3 warm clips per case, median, on the images of V1–V8 (win25-vs2026 20261213.340.1; macos26 20261215.0569.1). Old engine: the workflow's run on `main` at 85b9687 (run 53184624843; its engine code is that of 0f8d3bb). New engine: PR #19 at 6ca2822 (run 53238395692). The Windows runner's host CPU changes from run to run (V8), so Windows times are compared only on the same host, an AMD EPYC 9V45. Raw, new engine: [bench/results/ci/](../bench/results/ci/) (the 2027-01-02 files).
@@ -426,3 +436,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-02 | L121–L125: TinyASR's `en-es-it-pt`, eightb/tinyasr-spqt-pq's ternary copy of it, and Mochi on 13 English clips: same words as TinyASR from Mochi, one more error from the ternary pack, and TinyASR's engine in 31–43% of Mochi's time. |
 | 2027-01-02 | L126: a bare "no" before a noun is not a correction ("Thursday, actually no Friday slots are left"), from Jace's review. |
 | 2027-01-02 | L127: Check for updates in Settings → About, and on an installed Windows copy a one-click update whose installer must match the SHA-256 GitHub lists. The check takes 225–586 ms here; the checked 4.7 MB download, 961–1,219 ms. |
+| 2027-01-02 | L128: TinyASR's integer matmul written in plain Blood runs at 0.80–1.06× the engine's f32 time; Blood's `usdot` uses `vpdpbusd` only with AVX-512 VNNI, so the speed needs AVX-VNNI and run-time dispatch in Blood first. |
