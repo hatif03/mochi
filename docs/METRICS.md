@@ -257,6 +257,14 @@ Machine for L126: as L114. Old app: `main` at 44fa421 (PR #20 merged). New app: 
 
 What changed: a "no" with no mark after it, right before the new value, reads as "no Friday slots" when the sentence goes on for two or more words past the value, so it is not a correction. One word more still corrects ("3, no 4 seats." gives "4 seats.").
 
+### Updates from GitHub (2027-01-02, self-update)
+
+Machine for L127: as L114 (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U, 16 GB RAM), Blood 0.0.28 (#905363dd), Clang 23.1.7, over this laptop's home connection; network times depend on it. App: branch `self-update`, `mochi.exe` built with `blood build --release`, a scratch models folder.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L127 | The update check and the checked download, against the live v0.3.0 release, 3 rounds | `mochi update --progress`: 586, 225 and 258 ms, answering `latest 0.3.0`. `mochi update get --progress`, which asks again and then downloads `Mochi-Setup-x64.exe` (4,674,138 bytes, two 4 MB ranges): 1,219, 990 and 961 ms, then `ready PATH`. The saved file's SHA-256 is `0ea40dc0…`, the digest GitHub lists for it. | Git Bash, each command timed with `date +%s%N` around it; the file deleted between rounds. The installer was not run: on this laptop it would install over the maintainer's own copy. The release workflow runs it on a Windows VM. |
+
 ### GitHub Actions runners, the int8 engine (2027-01-02, PR #19)
 
 Not real machines: label every use of these rows as a GitHub runner VM. `python scripts/bench.py --models models` in the bench workflow, 3 warm clips per case, median, on the images of V1–V8 (win25-vs2026 20261213.340.1; macos26 20261215.0569.1). Old engine: the workflow's run on `main` at 85b9687 (run 53184624843; its engine code is that of 0f8d3bb). New engine: PR #19 at 6ca2822 (run 53238395692). The Windows runner's host CPU changes from run to run (V8), so Windows times are compared only on the same host, an AMD EPYC 9V45. Raw, new engine: [bench/results/ci/](../bench/results/ci/) (the 2027-01-02 files).
@@ -417,3 +425,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-02 | L119–L120: release to text replayed through the app's engine client (`mochi replay`), a simulation: after the release the model is 93.0–99.7% of the wait, and the paste adds 100 ms of fixed waiting on Windows and macOS. |
 | 2027-01-02 | L121–L125: TinyASR's `en-es-it-pt`, eightb/tinyasr-spqt-pq's ternary copy of it, and Mochi on 13 English clips: same words as TinyASR from Mochi, one more error from the ternary pack, and TinyASR's engine in 31–43% of Mochi's time. |
 | 2027-01-02 | L126: a bare "no" before a noun is not a correction ("Thursday, actually no Friday slots are left"), from Jace's review. |
+| 2027-01-02 | L127: Check for updates in Settings → About, and on an installed Windows copy a one-click update whose installer must match the SHA-256 GitHub lists. The check takes 225–586 ms here; the checked 4.7 MB download, 961–1,219 ms. |

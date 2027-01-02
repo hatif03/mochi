@@ -5,8 +5,8 @@
 # the engine (engine/). Blood checks effects at compile time: a function can only call what its
 # `needs { ... }` row holds, so a network call inside them does not build. This script fails if
 # someone widens those rows to a network service, gives the engine a package dependency, or links a
-# network library into the native code. Downloads (`mochi fetch`, `mochi helpers`) are the only
-# commands with `http.Client`. AI formatting (`mochi polish`, off by default) is the one other network
+# network library into the native code. Downloads (`mochi fetch`, `mochi helpers`, `mochi update`) are the
+# only commands with `http.Client`. AI formatting (`mochi polish`, off by default) is the one other network
 # step: a child process that runs the system curl, from app/polish.blood and nowhere else.
 #
 # usage: sh scripts/check-offline.sh   (after `blood check` in app/ and engine/)
