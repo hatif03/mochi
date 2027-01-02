@@ -28,8 +28,13 @@ pub fn Linear.from_q(move w: Tensor, move b: Vec<f32>) -> Linear {
 /// `Tzf.take` would have stored.
 pub fn Linear.row_into(l: Linear, o: u64, mut dst: Vec<f32>, at: u64) {
     let base = o * l.n_in
-    let sb = base / QG
-    for i in 0u64..l.n_in { dst[at + i] = l.q[base + i].to_i64().to_f32() * l.qs[sb + i / QG] }
+    // A group at a time with its scale hoisted (n_in is a multiple of QG): the inner loop then needs no gather of
+    // scales, which NEON lacks, so it vectorizes on ARM as well as on x86.
+    for g in 0u64..l.n_in / QG {
+        let s = l.qs[base / QG + g]
+        let i0 = g * QG
+        for i in i0..i0 + QG { dst[at + i] = l.q[base + i].to_i32().to_f32() * s }
+    }
 }
 
 /// The weights as f32 rows (a new copy, for uploading to a device).
