@@ -192,6 +192,14 @@ Machine for L108–L113: the machine table above (HP Laptop 14s-dy5xxx, Windows 
 
 What changed: the encoder's layer matrices stay in memory as int8 codes with one f32 scale per 64 weights, a quarter of their f32 size, and so does the decoder's token embedding, with one scale per row. The pack reader leaves integer tensors as codes until the loader takes them, so a load never holds the file and the widened weights at once. A matmul runs in tiles of up to 64 rows by a share of the outputs, and each core takes the next tile when it is free (the downsampled stacks have few rows and wide weights, and the laptop mixes fast and slow cores); a tile turns its weight rows back into f32 once and computes two outputs per pass over its inputs (`dot8x2`, bit for bit two `dot8`s). The TDT joiner scores every kept hypothesis in one pass over its weights, with the vocabulary split over all cores. Every value is the same f32 computed in the same order, which is why L108 is byte-identical. The engine's own tests now run in CI.
 
+### The whole clipboard around a paste (2027-01-02, keep-clipboard)
+
+Machine for L118: the machine table above (HP Laptop 14s-dy5xxx, Windows 11 Home 10.0.26300, i5-1235U 10 cores / 12 threads, 16,835,264,512 bytes RAM), Clang 23.1.7 at `-O1`. The check runs on a window station of its own, which has its own clipboard: the user's clipboard sequence number was the same before and after every run, so it was neither read nor written.
+
+| ID | Metric | Value | How |
+| --- | --- | --- | --- |
+| L118 | Clipboard save and restore around a paste, Windows | 22 of 22 checks in each of 4 runs: text, HTML, an app's own binary format, a DIB image, copied files (`CF_HDROP`) and an enhanced metafile come back byte for byte, Windows still offers the image as a bitmap, the restore stays out of clipboard history, "forget" leaves a newer copy alone, an empty clipboard comes back empty. A 3840×2160 screenshot (33,177,640 bytes, kept as 2 formats): save 47.4–50.8 ms, restore 18.3–22.0 ms | `scripts/clip_check_win.c` |
+
 ### GitHub Actions runners, the int8 engine (2027-01-02, PR #19)
 
 Not real machines: label every use of these rows as a GitHub runner VM. `python scripts/bench.py --models models` in the bench workflow, 3 warm clips per case, median, on the images of V1–V8 (win25-vs2026 20261213.340.1; macos26 20261215.0569.1). Old engine: the workflow's run on `main` at 85b9687 (run 53184624843; its engine code is that of 0f8d3bb). New engine: PR #19 at 6ca2822 (run 53238395692). The Windows runner's host CPU changes from run to run (V8), so Windows times are compared only on the same host, an AMD EPYC 9V45. Raw, new engine: [bench/results/ci/](../bench/results/ci/) (the 2027-01-02 files).
@@ -346,3 +354,4 @@ Do not claim Blood is faster on this Windows laptop until G1 and a timed compari
 | 2027-01-01 | L69–L84: SIMD A/B, thread sweep, `scripts/bench.py` runs with machine card, app-path timing, downloads, packaged-app sizes. G3 not met: the engine alone peaks at 292–359 MB. |
 | 2027-01-02 | L105–L107: the demo film's three dictations run through the engine and AI formatting from files, a simulation of a live dictation. |
 | 2027-01-02 | L108–L113 and V9–V14: int8 weights in memory, tiled matmuls and a parallel joiner. Byte-identical output on 56 cases across 9 packs; engine peak 292–359 → 117–157 MB. G3 still not met: the engine idles at 115–146 MB, and the app adds about 130–151 MB (L64, L87). |
+| 2027-01-02 | L118: the whole clipboard is saved and put back around a paste on Windows; a 4K screenshot costs about 50 ms to save and 20 ms to restore. |

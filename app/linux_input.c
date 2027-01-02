@@ -757,6 +757,101 @@ uint64_t ms_clipboard_get(uint8_t *dst, size_t len) {
     return n > 0 ? (uint64_t)n : 0;
 }
 
+// ---- the clipboard around a paste ----
+// What the clipboard held before a paste, to put back after it. wl-copy and xclip serve one type
+// each, so Mochi keeps one: an image if there is one (PNG first), else the text, else the first
+// other type (a file manager's copied files).
+// ponytail: one type, so formatted text comes back plain; keeping every type needs Mochi to serve
+// the selection itself (X11 SelectionRequest events, or a Wayland data source).
+#define TB_CLIP_MAX (32u << 20)
+static char tb_clip_type[128];  // "" for text
+static uint8_t *tb_clip = NULL;
+static long tb_clip_n = -1;     // -1: nothing saved
+
+static void tb_clip_drop(void) {
+    free(tb_clip);
+    tb_clip = NULL;
+    tb_clip_n = -1;
+}
+
+static int tb_text_type(const char *t) {
+    return !strcmp(t, "text/plain;charset=utf-8") || !strcmp(t, "UTF8_STRING") || !strcmp(t, "text/plain") ||
+           !strcmp(t, "TEXT") || !strcmp(t, "STRING");
+}
+
+// Saves the clipboard, replacing an earlier save. Returns 1 when it kept something, 0 for an empty
+// clipboard, -1 when what it holds is too big or cannot be read.
+int32_t ms_clip_save(void) {
+    tb_clip_drop();
+    char types[8192];
+    long tn = -1;
+    if (on_wayland()) {
+        const char *a[] = { "wl-paste", "--list-types", NULL };
+        tn = run_io(a, NULL, 0, (uint8_t *)types, sizeof types - 1, 1000);
+    }
+    if (tn < 0 && on_x11()) {
+        const char *a[] = { "xclip", "-selection", "clipboard", "-t", "TARGETS", "-out", NULL };
+        tn = run_io(a, NULL, 0, (uint8_t *)types, sizeof types - 1, 1000);
+    }
+    types[tn > 0 ? tn : 0] = 0;
+    const char *png = NULL, *image = NULL, *other = NULL;
+    int text = 0;
+    char *keep = NULL;
+    for (char *t = strtok_r(types, "\n", &keep); t; t = strtok_r(NULL, "\n", &keep)) {
+        if (!strcmp(t, "image/png")) png = t;
+        else if (!strncmp(t, "image/", 6)) { if (!image) image = t; }
+        else if (tb_text_type(t)) text = 1;
+        else if (!other && strcmp(t, "TARGETS") && strcmp(t, "TIMESTAMP") && strcmp(t, "MULTIPLE") && strcmp(t, "SAVE_TARGETS")) other = t;
+    }
+    const char *pick = png ? png : image ? image : text ? "" : other;
+    tb_clip_type[0] = 0;
+    if (!pick) { tb_clip_n = 0; return 0; }  // empty: putting it back clears the clipboard
+    if (strlen(pick) >= sizeof tb_clip_type) return -1;
+    strcpy(tb_clip_type, pick);
+    tb_clip = (uint8_t *)malloc(TB_CLIP_MAX);
+    if (!tb_clip) return -1;
+    long n = -1;
+    if (!pick[0]) n = (long)ms_clipboard_get(tb_clip, TB_CLIP_MAX);
+    else {
+        if (on_wayland()) {
+            const char *a[] = { "wl-paste", "--type", pick, NULL };
+            n = run_io(a, NULL, 0, tb_clip, TB_CLIP_MAX, 2000);
+        }
+        if (n < 0 && on_x11()) {
+            const char *a[] = { "xclip", "-selection", "clipboard", "-t", pick, "-out", NULL };
+            n = run_io(a, NULL, 0, tb_clip, TB_CLIP_MAX, 2000);
+        }
+    }
+    if (n < 0 || n >= (long)TB_CLIP_MAX) { tb_clip_drop(); return -1; }
+    tb_clip_n = n;
+    return 1;
+}
+
+// Puts the saved clipboard back and forgets it. `transient` is unused, as in ms_clipboard_set.
+int32_t ms_clip_restore(int32_t transient) {
+    if (tb_clip_n < 0) return -1;
+    int32_t r = -1;
+    if (!tb_clip_type[0]) r = ms_clipboard_set(tb_clip, (size_t)tb_clip_n, transient);
+    else {
+        if (on_wayland()) {
+            const char *a[] = { "wl-copy", "--type", tb_clip_type, NULL };
+            if (run_io(a, tb_clip, (size_t)tb_clip_n, NULL, 0, 2000) == 0) r = 0;
+        }
+        if (r < 0 && on_x11()) {
+            const char *a[] = { "xclip", "-selection", "clipboard", "-t", tb_clip_type, "-in", NULL };
+            if (run_io(a, tb_clip, (size_t)tb_clip_n, NULL, 0, 2000) == 0) r = 0;
+        }
+    }
+    tb_clip_drop();
+    return r;
+}
+
+// Forgets the saved clipboard: the user copied something new after the paste.
+int32_t ms_clip_forget(void) {
+    tb_clip_drop();
+    return 0;
+}
+
 // Waits until the keys the user was holding are up, so Ctrl+V does not arrive as Ctrl+Super+V.
 static void wait_mods(void) {
     for (int i = 0; i < 100 && atomic_load(&tb_mods); i++) sleep_ms(20);

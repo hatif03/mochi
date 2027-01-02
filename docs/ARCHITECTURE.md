@@ -109,7 +109,7 @@ AI formatting (above) sits after the rules, with a 15 s budget, because a networ
 Windows:
 
 - Low-level keyboard hook or `RegisterHotKey` for the chord
-- Paste with clipboard save/restore; `SendInput` Ctrl+V
+- Paste with a save and restore of every clipboard format that is memory, and enhanced metafiles (`ms_clip_save` / `ms_clip_restore`); `SendInput` Ctrl+V
 - Detect password / secure fields and refuse to read them
 
 macOS:

@@ -13,6 +13,9 @@ pub shareable extern service HostIo {
     priv fn ms_hook_poll() -> i32 = "ms_hook_poll";
     priv fn ms_clipboard_set(src: [u8], transient: i32) -> i32 = "ms_clipboard_set";
     priv fn ms_clipboard_get(mut dst: [u8]) -> u64 = "ms_clipboard_get";
+    priv fn ms_clip_save() -> i32 = "ms_clip_save";
+    priv fn ms_clip_restore(transient: i32) -> i32 = "ms_clip_restore";
+    priv fn ms_clip_forget() -> i32 = "ms_clip_forget";
     priv fn ms_paste() -> i32 = "ms_paste";
     priv fn ms_foreground_app(mut dst: [u8]) -> u64 = "ms_foreground_app";
     priv fn tb_mic_poll(mut dst: [u8]) -> u64 = "tb_mic_poll";
@@ -204,45 +207,60 @@ pub fn restore_delay_ms(app: str) -> u64 {
     500
 }
 
-/// A paste whose clipboard restore is still due: the app restores `old` at `due_ns` unless the
-/// clipboard changed since (the user copied something new).
+/// A paste whose clipboard restore is still due. The host saved the whole clipboard first (`saved`:
+/// images, formatting and copied files too, not only text); at `due_ns` the app puts it back,
+/// unless the clipboard changed since (the user copied something new).
 pub struct PasteJob {
-    pub old: str = ""
+    pub saved: bool = false
     pub text: str = ""
     pub due_ns: u64 = 0
     pub app: str = ""
 }
 
-/// Paste `text` now and hand back the restore for later, so the UI never sleeps.
-pub fn paste_start(text: str) -> PasteJob needs { HostIo } fails { HostError } {
-    let old = clipboard_get()
+/// Paste `text` now and hand back the restore for later, so the UI never sleeps. `pending` is the
+/// last paste's restore, if it is still due: while the clipboard holds that paste, what the host
+/// saved then is still the user's clipboard, so it is kept. If the paste fails, the clipboard goes
+/// back at once. A clipboard the host could not read is left as the paste made it, never wiped.
+pub fn paste_start(text: str, pending: PasteJob) -> PasteJob needs { HostIo } fails { HostError } {
+    let now = if pending.due_ns > 0 { clipboard_get() } else { "" }
+    let saved = keeps_saved(pending, now) || HostIo.ms_clip_save() >= 0
     let app = foreground_app()
-    clipboard_set_transient(text)?
-    paste_clipboard()?
-    PasteJob { old, text: text.clone(), due_ns: std.perf.now_ns() + restore_delay_ms(app) * 1000000, app }
+    let job = PasteJob { saved, text: text.clone(), due_ns: std.perf.now_ns() + restore_delay_ms(app) * 1000000, app }
+    clipboard_set_transient(text) catch { HostError { message: m } => { put_back(job); fail HostError { message: m } } }
+    paste_clipboard() catch { HostError { message: m } => { put_back(job); fail HostError { message: m } } }
+    job
+}
+
+/// Whether what the host saved for `pending` is still the user's clipboard: that paste's restore is
+/// still due and the clipboard's text, `now`, is still what it pasted.
+pub fn keeps_saved(pending: PasteJob, now: str) -> bool { pending.saved && pending.due_ns > 0 && now == pending.text }
+
+test "a paste in the restore window keeps the clipboard saved before the first" {
+    let p = PasteJob { saved: true, text: "hello ", due_ns: 5, app: "" }
+    assert keeps_saved(p, "hello ")
+    assert !keeps_saved(p, "something the user copied")
+    assert !keeps_saved(PasteJob { saved: false, text: "hello ", due_ns: 5, app: "" }, "hello ")
+    assert !keeps_saved(PasteJob {}, "")
 }
 
 /// Restore the clipboard once `job` is due. Returns true when the job is finished.
 pub fn paste_finish(job: PasteJob) -> bool needs { HostIo } {
     if job.due_ns == 0 { return true }
     if std.perf.now_ns() < job.due_ns { return false }
-    if clipboard_get() == job.text {
-        clipboard_set_transient(job.old) catch { HostError { .. } => { return true } }
-    }
+    if clipboard_get() == job.text { put_back(job) } else { let _ = HostIo.ms_clip_forget() }
     true
 }
 
+/// Puts back what the clipboard held before `job`, marked so history and clipboard managers skip
+/// it: the user copied it once already.
+priv fn put_back(job: PasteJob) needs { HostIo } {
+    if job.saved { let _ = HostIo.ms_clip_restore(1i32) }
+}
+
 pub fn paste_text(text: str) -> () needs { HostIo, std.sys.Clock } fails { HostError } {
-    let old = clipboard_get()
-    let app = foreground_app()
-    clipboard_set_transient(text)?
-    paste_clipboard()?
-    let wait = restore_delay_ms(app)
-    if wait > 500 { wait = 500 }
-    std.time.sleep(std.time.millis(wait.to_i64()))
-    if clipboard_get() == text {
-        clipboard_set_transient(old) catch { HostError { message: _ } => { let _ = old } }
-    }
+    let job = paste_start(text, PasteJob {})?
+    std.time.sleep(std.time.millis(std.num.min(restore_delay_ms(job.app), 500u64).to_i64()))
+    if clipboard_get() == text { put_back(job) } else { let _ = HostIo.ms_clip_forget() }
 }
 
 pub fn write_wav16(path: str, samples: [f32]) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
