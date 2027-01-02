@@ -577,7 +577,7 @@ priv fn deliver(mut s: AppState, text: str, raw: str, r: ServeReply, model: str)
         flash(mut s, BarPhase.Done, "Got it")
     } else {
         let pasted = true
-        let job = paste_start("${done.text} ") catch {
+        let job = paste_start("${done.text} ", s.paste) catch {
             HostError { message: m } => {
                 pasted = false
                 flash(mut s, BarPhase.Error, m)
@@ -641,7 +641,7 @@ pub fn device_label(d: str) -> str {
 
 priv fn paste_last(mut s: AppState) needs { HostIo } {
     if s.last.len() == 0 { flash(mut s, BarPhase.Error, "Nothing dictated yet"); return }
-    let job = paste_start("${s.last} ") catch {
+    let job = paste_start("${s.last} ", s.paste) catch {
         HostError { message: m } => { flash(mut s, BarPhase.Error, m); return }
     }
     s.paste = job

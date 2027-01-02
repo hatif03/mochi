@@ -52,7 +52,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-${{ env.PACKS }}
+          key: models-cff162d-${{ env.PACKS }} # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: Fetch models
         shell: pwsh
         run: |
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-${{ env.PACKS }}
+          key: models-cff162d-${{ env.PACKS }} # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: Fetch models
         run: |
           mkdir -p models

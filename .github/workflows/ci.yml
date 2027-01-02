@@ -32,6 +32,10 @@ jobs:
           ./scripts/mac-build.sh
       - name: Offline check
         run: sh scripts/check-offline.sh
+      - name: Clipboard around a paste
+        run: |
+          clang -fobjc-arc -O1 -I app scripts/clip_check_mac.m app/mac_input.m -o clip_check -framework AppKit -framework AVFoundation -framework ApplicationServices -framework Carbon -framework Security
+          ./clip_check
       - name: Pack
         run: |
           chmod +x scripts/package-macos.sh
@@ -43,7 +47,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-e2e-en-ru-uk
+          key: models-cff162d-e2e-en-ru-uk # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: End to end (a fixture in, every screen out)
         run: |
           mkdir -p models
@@ -98,6 +102,12 @@ jobs:
         env:
           BLOOD_TOOLCHAIN_AUTO: "1"
         run: sh scripts/check-offline.sh
+      - name: Clipboard around a paste (on a window station of its own)
+        shell: pwsh
+        run: |
+          clang -O1 -I app scripts/clip_check_win.c app/win_input.c -o clip_check.exe -lole32 -lwinmm -luser32 -ladvapi32 -lshell32 -lwtsapi32 -lcrypt32 -lgdi32
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\clip_check.exe
       - name: Pack
         shell: pwsh
         run: .\scripts\package-windows.ps1
@@ -110,7 +120,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-e2e-en-ru-uk
+          key: models-cff162d-e2e-en-ru-uk # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: End to end (a fixture in, every screen out)
         shell: pwsh
         run: |
@@ -138,6 +148,11 @@ jobs:
         run: sh scripts/linux-build.sh
       - name: Offline check
         run: sh scripts/check-offline.sh
+      - name: Clipboard around a paste (X11, on Xvfb)
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends xvfb xclip
+          cc -O1 -I app scripts/clip_check_linux.c app/linux_input.c -o clip_check -lpthread -ldl -lm
+          xvfb-run -a ./clip_check
       - name: Pack
         run: sh scripts/package-linux.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -147,7 +162,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: models
-          key: models-e2e-en-ru-uk
+          key: models-cff162d-e2e-en-ru-uk # HF_BASE's revision (app/fetch.blood), so a new one downloads again
       - name: End to end (a fixture in, every screen out; lavapipe renders)
         run: |
           mkdir -p models

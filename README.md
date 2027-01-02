@@ -111,7 +111,7 @@ These are Wispr Flow's defaults, so switching needs no relearning. Installs that
 | "new line", "next line", "line break" | a line break |
 | "new paragraph", "skip a line" | a blank line |
 | "Here's my list. First, eggs. Second, milk." (or "one, two", or "1. 2.") | "Here's my list:" and one numbered line per item |
-| "coffee at 2, actually 3" · "to Tuesday. No, Wednesday." | "coffee at 3" · "to Wednesday." |
+| "coffee at 2, actually 3" · "Thursday, actually no, Friday" · "मंगलवार को, नहीं, बुधवार को" | "coffee at 3" · "Friday" · "बुधवार को" |
 | "… scratch that …" | drops the sentence before it |
 | a long dictation | paragraph breaks where the topic turns ([tinypar](https://github.com/dkaraush/tinyasr)) |
 | a short message in Slack, Teams, Discord, WhatsApp, Telegram or Signal | no full stop at the end |
@@ -141,11 +141,11 @@ Our demos use a custom server, [IFM](https://docs.ifm.ai/): Server `https://api.
 
 ## Privacy
 
-- **During setup:** the language packs you pick download from Hugging Face. Nothing is uploaded.
+- **During setup:** the language packs you pick download from Hugging Face, from one fixed commit, and each must match its SHA-256 before Mochi unpacks it. Nothing is uploaded.
 - **Checked when Mochi is built:** the code that runs the window, the talk key, the microphone, transcription and paste has no network access in its Blood effect rows, so a network call there does not compile. The engine has no dependencies and links no network library. [scripts/check-offline.sh](scripts/check-offline.sh) checks both on every change in CI. Only the download commands (`mochi fetch`, `mochi helpers`) can use the network, plus `mochi polish` when you turn on AI formatting.
 - **AI formatting, if you turn it on:** `mochi polish` sends the text to your server through the system's `curl` (part of Windows 10 and later, and of macOS). The request, key included, reaches curl on its standard input, never its command line.
 - **While you dictate:** the microphone is on only while Mochi is listening. While you talk, each new half second is written to Mochi's folder for the engine and deleted once it has read it; the whole clip goes the same way after you let go. A clip left behind by a crash is deleted at the next start.
-- **Pasting:** the text Mochi puts on the clipboard to paste is marked so Windows clipboard history, cloud clipboard sync and Mac clipboard managers skip it, and your clipboard is put back afterwards.
+- **Pasting:** the text Mochi puts on the clipboard to paste is marked so Windows clipboard history, cloud clipboard sync and Mac clipboard managers skip it, and your whole clipboard is put back afterwards: images, formatting and copied files too (on Linux one type comes back: an image, or the text).
 - **The website, not the app,** counts visits with Vercel Web Analytics: no cookies, and it can't follow a visitor from one day or site to the next. It keeps totals only (pages, referring sites, countries and cities, browsers, devices).
 - **Ever:** no account, no analytics, no telemetry. History, dictionary and settings are plain JSON files in Mochi's `models` folder (Settings → Privacy and data → Show in Explorer). Keep history off, for 1, 7 or 30 days, or forever; search it and delete single entries or all of it. If a file can't be read (say, after editing it by hand), Mochi keeps a copy named `*.unreadable` instead of overwriting it. Uninstalling removes the folder.
 

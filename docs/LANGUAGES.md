@@ -27,7 +27,7 @@ Blood setup (from `app/` after `blood build --release -o mochi`):
 .\mochi.exe
 ```
 
-Hugging Face: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/<file>`
+Hugging Face: `https://huggingface.co/TelegramMessenger/TinyASR/resolve/cff162d1ec1a8cd3bd18ad1ac893c5718f9a4f98/models/<file>`, one fixed commit. Mochi checks each download against the SHA-256 in [app/catalog.blood](../app/catalog.blood) before it unpacks it. To move to a newer commit, change `HF_BASE` in [app/fetch.blood](../app/fetch.blood) and take the hashes from `https://huggingface.co/api/models/TelegramMessenger/TinyASR/tree/COMMIT/models?expand=true` (each file's `lfs.oid`).
 
 ## Packs and codes
 

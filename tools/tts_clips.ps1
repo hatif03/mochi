@@ -13,6 +13,11 @@ $clips = [ordered]@{
   "lines"           = "Hi Sam, new line, thanks for the notes. New paragraph. See you on Monday."
   "correction-time" = "Let's do coffee at 2, actually 3."
   "correction-day"  = "Let's move the review to Tuesday, no, Wednesday."
+  # runs of cue words, in each order: the rules take a run as one cue
+  "correction-actually-no" = "Let's meet Thursday, actually no, Friday."
+  "correction-no-wait"     = "Book 2, no wait, actually 3 seats."
+  "correction-sorry-no"    = "Call me at 2, sorry, no, 3."
+  "correction-wait-no"     = "Move the launch to Monday, wait, no, Tuesday."
   "long"            = (Get-Content (Join-Path $PSScriptRoot "..\fixtures\para_long.txt") -Raw).Trim() + " " + $plan
 }
 New-Item -ItemType Directory -Force $out | Out-Null
